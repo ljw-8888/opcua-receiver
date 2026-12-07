@@ -5,6 +5,7 @@ import socket
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from asyncua import Server, ua
 from openpyxl import load_workbook
@@ -12,6 +13,7 @@ from pxr import Sdf
 from PySide6.QtWidgets import QApplication
 
 import receiver_gui as gui
+from connection_diagnostics import AUTH, CHANNEL, HELLO, NAMESPACE, SESSION, TCP
 
 URI = "urn:test:desktop"
 
@@ -50,7 +52,7 @@ async def exercise(directory):
     gui.CONFIG = directory / "settings.json"
     with closing(socket.socket()) as sock:
         sock.bind(("127.0.0.1", 0))
-        endpoint = f"opc.tcp://127.0.0.1:{sock.getsockname()[1]}/"
+        endpoint = f"opc.tcp://127.0.0.1:{sock.getsockname()[1]}"
     first = await server(endpoint, "bar", 2.0)
     second = await server(endpoint, "kPa", 200)
     panel = gui.Panel()
@@ -68,6 +70,10 @@ async def exercise(directory):
             panel.set_field(panel.period_key, "0.25")
             panel.start()
             await until(lambda: sample(path).get("opcua:value") == 2.0)
+            trace = panel.diagnostics.text()
+            for stage in (TCP, HELLO, CHANNEL, SESSION, AUTH, NAMESPACE):
+                assert f"{stage} 성공" in trace, trace
+            assert "첫 데이터 수신" in trace
             before = sample(path)
             assert before["opcua:unit"] == "bar" and before["opcua:sampleState"] == "Current"
         await until(lambda: sample(path).get("opcua:connection") == "Reconnecting")
@@ -76,6 +82,7 @@ async def exercise(directory):
         assert old["opcua:receivedAt"] == before["opcua:receivedAt"]
         async with second:
             await until(lambda: sample(path).get("opcua:value") == 200)
+            assert panel.diagnostics.attempt >= 2 and not panel.diagnostics.failure
             new = sample(path)
             assert (new["opcua:unit"], new["opcua:dataType"], new["opcua:sampleState"]) == ("kPa", "Int64", "Current")
             assert new["opcua:receivedAt"] != before["opcua:receivedAt"]
@@ -102,9 +109,56 @@ async def exercise(directory):
         await panel.preview.shutdown()
 
 
+async def check_failures(directory):
+    gui.CONFIG = directory / "settings.json"
+    panel = gui.Panel()
+    log = panel.diagnostics
+    assert log.timeout == 15
+    log.timeout = 0.5
+
+    async def silence(reader, writer):
+        try:
+            await reader.read()
+        finally:
+            writer.close()
+
+    async def check(endpoint, stage, code):
+        panel.set_field("endpoint", endpoint + "/private-path")
+        panel.connect()
+        await until(lambda: log.failure)
+        assert stage in log.failure and code in log.failure, log.text()
+        await panel.disconnect()
+        path = directory / "export.txt"
+        panel.save_diagnostics(path)
+        assert path.read_text(encoding="utf-8-sig") == log.text() == log.backup.read_text(encoding="utf-8-sig")
+        assert "private-path" not in log.text()
+
+    try:
+        with closing(socket.socket()) as sock:
+            sock.bind(("127.0.0.1", 0))
+            endpoint = f"opc.tcp://127.0.0.1:{sock.getsockname()[1]}"
+            with patch("asyncua.Client.connect_socket", side_effect=TimeoutError("private-message")):
+                await check(endpoint, TCP, "TimeoutError")
+                assert "private-message" not in log.text() and HELLO not in log.text()
+        async with await asyncio.start_server(silence, "127.0.0.1", 0) as listener:
+            await check(f"opc.tcp://127.0.0.1:{listener.sockets[0].getsockname()[1]}", HELLO, "TimeoutError")
+            assert "TCP 연결 성공" in log.text()
+        log.timeout = 15
+        await check(endpoint, TCP, "ConnectionRefusedError")
+        instance = await server(endpoint + "/private-path", "bar", 1.0)
+        instance.set_identity_tokens([ua.UserNameIdentityToken])
+        async with instance:
+            await check(endpoint, AUTH, "BadIdentityTokenRejected")
+            assert "0x80210000" in log.text()
+    finally:
+        await panel.disconnect()
+        await panel.preview.shutdown()
+
+
 if __name__ == "__main__":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication([])
     with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(exercise(Path(tmp)))
-    print("Desktop USDA and Excel output passed")
+        asyncio.run(check_failures(Path(tmp)))
+    print("Desktop connection diagnostics, USDA and Excel output passed")

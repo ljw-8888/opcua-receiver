@@ -10,7 +10,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from filelock import FileLock, Timeout
-from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtCore import Qt, QSignalBlocker, QStandardPaths
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QComboBox, QFileDialog, QGridLayout,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWhatsThis, QWidget,
 )
 
+from connection_diagnostics import ConnectionLog, error_code
 from latest_excel import hysys_definitions, save_latest
 from saved_preview import SavedPreview
 from telemetry import (LEGACY_PREFIX, NAMESPACE, Receiver, SECURITY_MODES, address_key, interval,
@@ -92,7 +93,8 @@ class Panel(QWidget):
     def __init__(self):
         super().__init__()
         self._wake_writer = asyncio.Event()
-        self.receiver = Receiver(on_session_lost=self._wake_writer.set)
+        self.diagnostics = ConnectionLog(CONFIG.with_name("connection-last.txt"))
+        self.receiver = Receiver(on_session_lost=self._wake_writer.set, diagnostics=self.diagnostics)
         self.definitions = hysys_definitions()
         self.recording = None
         self.paused_samples = None
@@ -131,15 +133,18 @@ class Panel(QWidget):
             grid.setColumnStretch(1, 1)
             self.tabs.addTab(page, name)
         self.field(connect, 0, 0, "endpoint", "서버 주소 (Endpoint URL)")
-        self.fields["endpoint"].setPlaceholderText("opc.tcp://xxx.xxx.xxx.xxx:xxxx/??/")
+        self.fields["endpoint"].setPlaceholderText("opc.tcp://서버주소:포트")
         connect.addWidget(self.button("연결", self.connect, True), 0, 2)
         connect.addWidget(self.button("연결 해제", self.disconnect), 0, 3)
+        export = self.button("진단 기록 저장", self.export_diagnostics)
+        export.setToolTip("서버 주소, 접속 시각, 단계별 결과를 텍스트 파일로 저장합니다.")
+        connect.addWidget(export, 0, 4)
         self.connection_error = QLabel()
         self.connection_error.setObjectName("connectionError")
         self.connection_error.setTextFormat(Qt.TextFormat.PlainText)
         self.connection_error.setWordWrap(True)
         self.connection_error.hide()
-        connect.addWidget(self.connection_error, 1, 1, 1, 3)
+        connect.addWidget(self.connection_error, 1, 1, 1, 4)
         self.field(secure, 0, 0, "mode", "보안 정책 / 모드", "None", choices=SECURITY_MODES)
         self.cert_buttons = []
         for row, (key, label) in enumerate((
@@ -199,7 +204,7 @@ class Panel(QWidget):
         self.receive_area = QWidget()
         receive = QVBoxLayout(self.receive_area)
         receive.setContentsMargins(0, 0, 0, 0)
-        connect.addWidget(self.receive_area, 2, 0, 1, 4)
+        connect.addWidget(self.receive_area, 2, 0, 1, 5)
         connect.setRowStretch(2, 1)
         line = QHBoxLayout()
         receive.addLayout(line)
@@ -393,6 +398,7 @@ class Panel(QWidget):
         self.chosen_view.setEnabled(connected)
         for name, enabled in (
             ("connect", not session), ("disconnect", session),
+            ("export_diagnostics", bool(self.diagnostics.events)),
             ("start", connected and bool(self.chosen) and not saving),
             ("pause_receiving", receiving or saving), ("stop", saving),
             ("pick_file", not saving), ("select_visible", editable and bool(displayed - self.chosen)),
@@ -503,21 +509,46 @@ class Panel(QWidget):
         entry = self.fields[name]
         return entry.currentText() if isinstance(entry, QComboBox) else entry.text()
 
+    def export_diagnostics(self):
+        desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+        name = datetime.now().strftime("OPCUA-진단-%Y%m%d-%H%M%S.txt")
+        dialog = QFileDialog(self, "진단 기록 저장", str(Path(desktop) / name), "텍스트 파일 (*.txt)")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setDefaultSuffix("txt")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.fileSelected.connect(self.save_diagnostics)
+        dialog.open()
+
+    def save_diagnostics(self, path):
+        try:
+            self.diagnostics.save(path)
+        except OSError:
+            self.note.setText("진단 기록을 저장하지 못했습니다. 다른 폴더를 선택하세요.")
+        else:
+            self.note.setText(f"진단 기록 저장 완료  {path}")
+
     def connect(self):
-        if not self.get("endpoint").strip():
-            raise ValueError("서버의 Endpoint URL을 입력하세요.")
+        auth = self.get("auth")
         try:
             url = validate_endpoint(self.get("endpoint"))
         except ValueError as exc:
+            self.diagnostics.begin("", self.get("mode"), auth)
+            self.diagnostics.record("서버 주소 형식 오류")
+            self.diagnostics.checkpoint()
             self.fields["endpoint"].setFocus()
-            raise ValueError("서버 주소를 opc.tcp://서버주소:포트/경로 형식으로 입력하세요.") from exc
-        auth = self.get("auth")
+            raise ValueError("opc.tcp://서버주소:포트 형식으로 입력하세요. 경로가 있으면 포트 뒤에 붙이세요.") from exc
+        self.diagnostics.begin(url, self.get("mode"), auth)
         options = {k:self.get(k) for k in ("mode","certificate","private_key","key_password","server_certificate","application_uri")}
-        if auth != "Anonymous":
-            if not self.get("username").strip():
-                raise ValueError("사용자명을 입력하세요.")
-            options.update(username=self.get("username"), password=self.get("password"))
-        self.receiver.connect(url, options)
+        try:
+            if auth != "Anonymous":
+                if not self.get("username").strip():
+                    raise ValueError("사용자명을 입력하세요.")
+                options.update(username=self.get("username"), password=self.get("password"))
+            self.receiver.connect(url, options)
+        except ValueError:
+            self.diagnostics.record("보안 설정 오류  서버 접속 전 입력 확인 실패")
+            self.diagnostics.checkpoint()
+            raise
         self.paused_samples = None
         self.receiver.tags.clear()
         self.receiver.select([])
@@ -598,7 +629,12 @@ class Panel(QWidget):
         self.sync_tree()
 
     async def load_group(self, item, node):
-        keys = await self.receiver.browse(node)
+        try:
+            keys = await self.receiver.browse(node)
+        except Exception as exc:
+            self.diagnostics.record(f"태그 조회 실패  {error_code(exc)}")
+            self.diagnostics.checkpoint()
+            raise
         if self.browser_client is not self.receiver.client or item is not self.groups.currentItem():
             return
         item.takeChildren()
@@ -611,6 +647,7 @@ class Panel(QWidget):
             if tag["namespace_uri"] == NAMESPACE and tag["node_id"] in self.definitions:
                 tag["asset"] = self.definitions[tag["node_id"]]["asset"]
         self.sync_tree()
+        self.diagnostics.record(f"태그 조회 완료  {self.receiver.browse_note}")
         self.note.setText(f"{item.text(0)} · 하위 항목 {item.childCount()}개 · 태그 {len(keys)}개")
 
     async def add(self):
@@ -764,7 +801,11 @@ class Panel(QWidget):
     async def disconnect(self):
         self._final_connection = "Disconnected"
         await self.stop()
+        active = self.receiver.task and not self.receiver.task.done()
         await self.receiver.disconnect()
+        if active:
+            self.diagnostics.record(f"연결 해제  마지막 단계  {self.diagnostics.stage}")
+            self.diagnostics.checkpoint()
         self.receiver.select([])
         self.connection_error.hide()
         self.note.setText("서버에 연결한 뒤 수신할 태그를 선택하세요.")
@@ -797,19 +838,15 @@ class Panel(QWidget):
                               else "구독 대기" if self.receiver.selected else "수신 대기")
                     if self.paused_samples is not None:
                         detail = "수신 중지 · 마지막 수신값 표시"
+                    connecting = self.receiver.state in ("Connecting", "Reconnecting")
+                    if connecting:
+                        detail = f"{self.diagnostics.stage} · {self.diagnostics.attempt}번째 시도"
                     self.state.setText(f"{status}   ·   {detail}")
-                    self.state.setToolTip(self.receiver.error)
-                    retrying = self.receiver.state in ("Connecting", "Reconnecting") and bool(self.receiver.error)
+                    self.state.setToolTip(self.diagnostics.failure)
+                    retrying = connecting and bool(self.diagnostics.failure)
                     if retrying:
-                        kind = self.receiver.error.partition(":")[0]
-                        reason = {
-                            "ConnectionRefusedError": "서버에서 연결을 거부했습니다.",
-                            "TimeoutError": "연결 시간이 초과됐습니다.",
-                            "gaierror": "서버 이름을 찾을 수 없습니다.",
-                            "BadIdentityTokenRejected": "서버에서 사용자 인증을 거부했습니다.",
-                            "BadCertificateUntrusted": "인증서를 신뢰할 수 없습니다.",
-                        }.get(kind, self.receiver.error)
-                        self.connection_error.setText(f"{reason} 다시 연결하는 중입니다. 주소를 수정하려면 ‘연결 해제’를 누르세요.")
+                        self.connection_error.setText(
+                            f"최근 오류  {self.diagnostics.failure}\n‘진단 기록 저장’을 눌러 담당자에게 파일을 보내세요.")
                     self.connection_error.setVisible(retrying)
                     self.sync_tree()
                     refresh = asyncio.get_running_loop().time()+0.6

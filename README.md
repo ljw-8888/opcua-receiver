@@ -14,11 +14,11 @@ Windows 또는 Ubuntu에서 수신기를 실행해 서버에 접속하고 태그
 
 ### Windows 데스크톱 실행
 
-Windows x64에서 `OPCUA-Receiver.exe`를 내려받아 실행한다. [Windows 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.3.1/OPCUA-Receiver.exe)
+Windows x64에서 `OPCUA-Receiver.exe`를 내려받아 실행한다. [Windows 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/latest/download/OPCUA-Receiver.exe)
 
 ### Ubuntu 데스크톱 실행
 
-배포 파일을 내려받은 폴더에서 압축을 풀고 실행한다. [Ubuntu x86-64 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.3.1/OPCUA-Receiver-Ubuntu-x86_64.tar.gz)
+배포 파일을 내려받은 폴더에서 압축을 풀고 실행한다. [Ubuntu x86-64 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/latest/download/OPCUA-Receiver-Ubuntu-x86_64.tar.gz)
 
 ```bash
 mkdir -p opcua-receiver-app
@@ -39,6 +39,8 @@ cd opcua-receiver-app
 |---|---|---|
 | Excel (`.xlsx`) | 5초 | `telemetry.xlsx`에 태그별 최신값을 기록한다. **Excel 저장값 보기**에서 마지막으로 저장한 시트를 확인할 수 있다. |
 | USDA (`.usda`) | 1초 | `telemetry.usda`에 태그별 값·단위·품질·수신 시각을 기록한다. |
+
+연결에 실패하면 **서버 연결 → 진단 기록 저장**을 눌러 오류가 발생한 단계와 오류 코드를 확인한다. [진단 기록 읽는 법](opcua-test/receiver-guide.md#연결이-안-될-때)
 
 [Windows·Ubuntu 수신기 GUI 가이드](opcua-test/receiver-guide.md)
 

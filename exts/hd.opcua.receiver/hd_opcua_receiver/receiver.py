@@ -126,8 +126,9 @@ async def read_metadata(node):
 
 
 class Receiver:
-    def __init__(self, on_session_lost=None):
+    def __init__(self, on_session_lost=None, diagnostics=None):
         self._on_session_lost = on_session_lost
+        self.diagnostics = diagnostics
         self.tags = []
         self.folders = []
         self.namespaces = []
@@ -332,8 +333,11 @@ class Receiver:
         try:
             while True:
                 self.state = "Connecting" if not self.connections else "Reconnecting"
-                client = Client(self.url, timeout=4, auto_reconnect=False)
                 try:
+                    if self.diagnostics:
+                        client = self.diagnostics.new_client(self.url)
+                    else:
+                        client = Client(self.url, timeout=4, auto_reconnect=False)
                     await secure_client(client, self.security)
                     async with client:
                         self.namespaces = await client.get_namespace_array()
@@ -353,7 +357,11 @@ class Receiver:
                             while True:
                                 if revision != self._revision:
                                     requested_revision = self._revision
+                                    if self.diagnostics:
+                                        self.diagnostics.subscribing(len(self.selected))
                                     subscription = await self._subscribe(client, subscription)
+                                    if self.diagnostics:
+                                        self.diagnostics.subscribed(self.subscription_count, self.samples)
                                     revision = requested_revision
                                 await asyncio.sleep(0.5)
                                 await client.check_connection()
@@ -372,6 +380,8 @@ class Receiver:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    if self.diagnostics:
+                        self.diagnostics.failed(exc)
                     self.error = f"{type(exc).__name__}: {exc}"
                     self.state = "Reconnecting"
                     LOG.warning("Connection lost: %s", self.error)
@@ -401,6 +411,8 @@ class Receiver:
             "server_timestamp": dv.ServerTimestamp.isoformat() if dv.ServerTimestamp else "",
             "received_at": utc_now(),
         }
+        if self.diagnostics and self.diagnostics.awaiting_sample:
+            self.diagnostics.first_sample(dv.StatusCode.name)
 
     def _accept_node(self, address, dv):
         if address == self._heartbeat_node:
