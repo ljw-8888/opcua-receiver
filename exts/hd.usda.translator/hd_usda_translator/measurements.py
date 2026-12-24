@@ -1,10 +1,11 @@
 """Interpret receiver tags as measurements for consumers of the example USDA."""
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .telemetry import publication_status
+from .mapping import duplicate_fields
 
 
 _RULES_PATH = Path(__file__).resolve().parents[1] / "data" / "tags.json"
@@ -90,9 +91,31 @@ def parse_measurement(snapshot, key, status, stream_fields=_STREAM_FIELDS):
     )
 
 
-def _readings(snapshot, status):
-    for _, uri, identifier in snapshot.tags:
-        yield parse_measurement(snapshot, (uri, identifier), status)
+def _readings(snapshot, status, rules=None):
+    for address, sample in snapshot.tags.items():
+        _, uri, identifier = address
+        rule = rules.get(address) if rules is not None else None
+        if rule is None:
+            row = parse_measurement(snapshot, (uri, identifier), status)
+            if rules is not None and not row.target:
+                row = replace(row, value=None, status="Unmapped")
+            yield row
+            continue
+        fmt = "percent" if rule.unit == "%" and sample.unit.casefold() in ("fraction", "percent") else "raw"
+        if not rule.matches(sample):
+            value, state = None, "Mapping changed"
+        else:
+            value, _, state = current_reading(sample, status, fmt)
+        yield Measurement(rule.target, rule.quantity, value, rule.unit, state, sample.quality,
+                          sample.received_at, fmt, uri, identifier)
+
+
+def translate(snapshot, status, rules=None):
+    rows = tuple(_readings(snapshot, status, rules))
+    if rules is not None and (duplicates := duplicate_fields(rows)):
+        return tuple(replace(m, value=None, status="Duplicate") if (m.target, m.quantity) in duplicates
+                     else m for m in rows)
+    return rows
 
 
 def iter_measurements(snapshot, timeout=10):
@@ -102,6 +125,7 @@ def iter_measurements(snapshot, timeout=10):
 
 _last_snapshot = None
 _last_status = ""
+_last_rules = None
 _latest: tuple[Measurement, ...] = ()
 
 
@@ -110,9 +134,9 @@ def get_latest_measurements() -> tuple[Measurement, ...]:
     return _latest
 
 
-def _publish(snapshot, status=""):
-    global _last_snapshot, _last_status, _latest
-    if snapshot is _last_snapshot and status == _last_status:
+def _publish(snapshot, status="", rules=None):
+    global _last_snapshot, _last_status, _last_rules, _latest
+    if snapshot is _last_snapshot and status == _last_status and rules is _last_rules:
         return
-    _latest = tuple(_readings(snapshot, status)) if snapshot is not None else ()
-    _last_snapshot, _last_status = snapshot, status
+    _latest = translate(snapshot, status, rules) if snapshot is not None else ()
+    _last_snapshot, _last_status, _last_rules = snapshot, status, rules

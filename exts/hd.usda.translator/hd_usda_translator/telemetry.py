@@ -1,4 +1,5 @@
 """Read the standalone OPC UA receiver layer. Requires only OpenUSD."""
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,42 @@ def _attr(prim, name):
 
 
 @dataclass(frozen=True)
+class Segment:
+    namespace_uri: str
+    identifier: str
+    browse_name: str
+    browse_uri: str
+    display_name: str
+    kind: str
+
+    @property
+    def name(self):
+        return self.display_name or self.browse_name or self.identifier
+
+
+def _paths(text, key):
+    if not text:
+        return ()
+    paths = json.loads(text)
+    if not isinstance(paths, list):
+        raise ValueError("Invalid browse paths")
+    result = []
+    for path in paths:
+        if not isinstance(path, list) or not path:
+            raise ValueError("Invalid browse path")
+        segments = []
+        for node in path:
+            if not isinstance(node, dict) or not all(isinstance(node.get(k), str) for k in Segment.__annotations__):
+                raise ValueError("Invalid browse path segment")
+            segments.append(Segment(**{k: node[k] for k in Segment.__annotations__}))
+        leaf = segments[-1]
+        if (leaf.namespace_uri, leaf.identifier) != key:
+            raise ValueError("Browse path does not end at the stored tag")
+        result.append(tuple(segments))
+    return tuple(result)
+
+
+@dataclass(frozen=True)
 class Sample:
     value: object
     unit: str
@@ -26,6 +63,15 @@ class Sample:
     value_type: str
     source_timestamp: str
     prim_path: str = ""
+    paths: tuple = ()
+    browse_name: str = ""
+    server_name: str = ""
+    server_unit: str = ""
+    browse_uri: str = ""
+
+    @property
+    def path_text(self):
+        return "\n".join(" › ".join(n.name for n in p) for p in self.paths)
 
 
 @dataclass(frozen=True)
@@ -68,7 +114,9 @@ def parse_layer(layer):
                            _attr(tag, "receivedAt") or "", _attr(tag, "encoding") or "",
                            _attr(tag, "displayName") or "", _attr(tag, "dataType") or "",
                            _attr(tag, "valueType") or "", _attr(tag, "sourceTimestamp") or "",
-                           str(tag.path))
+                           str(tag.path), _paths(_attr(tag, "browsePaths"), (uri, identifier)),
+                           _attr(tag, "browseName") or "", _attr(tag, "serverDisplayName") or "",
+                           _attr(tag, "serverUnit") or "", _attr(tag, "browseNamespaceUri") or "")
     return Snapshot(source, connection, publishing, published, tags)
 
 

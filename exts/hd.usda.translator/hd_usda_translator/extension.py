@@ -13,6 +13,7 @@ from omni.kit.window.filepicker import FilePickerDialog
 from . import get_latest_measurements
 from .badges import group_measurements
 from .measurements import TAG_DEFAULTS, _publish
+from .mapping import load_rules
 from .overlay import ScreenBadge
 from .source_view import SourceWindow
 from .tag_selection import BadgeTags
@@ -25,7 +26,8 @@ class TranslatorExtension(omni.ext.IExt):
     def on_startup(self, ext_id):
         self._task = self._picker = self._viewport = self._frame = None
         self._file = self._source_window = self._badge = None
-        self._window = ui.Window(TITLE, width=620, height=320)
+        self._rules = self._map_picker = None
+        self._window = ui.Window(TITLE, width=660, height=378)
         self._path = ui.SimpleStringModel("")
         self._timeout = ui.SimpleIntModel(10)
         with self._window.frame, ui.VStack(spacing=6):
@@ -35,6 +37,11 @@ class TranslatorExtension(omni.ext.IExt):
                 ui.Button("Open USDA...", width=100, clicked_fn=self._browse)
                 self._source_button = ui.Button("View source", width=95, enabled=False,
                                                 clicked_fn=self._show_source)
+            with ui.HStack(height=28, spacing=6):
+                ui.Label("Tag mapping", width=115)
+                self._mapping_label = ui.Label("Default parser", elided_text=True)
+                self._map_button = ui.Button("Load JSON...", width=100, enabled=False, clicked_fn=self._pick_map)
+                ui.Button("Clear", width=95, clicked_fn=self._clear_map)
             with ui.HStack(height=26, spacing=6):
                 ui.Label("No update after (s)", width=135)
                 ui.IntField(model=self._timeout, width=55)
@@ -43,7 +50,7 @@ class TranslatorExtension(omni.ext.IExt):
                 ui.Button("Stop", width=60, clicked_fn=self._stop)
             self._tags = BadgeTags(TAG_DEFAULTS)
             self._status = ui.Label("Select a receiver USDA file.", word_wrap=True)
-        self._path.add_value_changed_fn(lambda _: self._monitor(None))
+        self._path.add_value_changed_fn(self._change_path)
         self._menu = [MenuItemDescription(name=TITLE, onclick_fn=self._show)]
         add_menu_items(self._menu, "Window")
         self._monitor(None)
@@ -51,6 +58,49 @@ class TranslatorExtension(omni.ext.IExt):
     def _show(self):
         self._window.visible = True
         self._window.focus()
+
+    def _change_path(self, _):
+        self._monitor(None)
+        self._clear_map()
+
+    def _clear_map(self):
+        self._rules = None
+        self._mapping_label.text = "Default parser"
+        self._mapping_label.tooltip = ""
+        self._refresh_map()
+
+    def _refresh_map(self):
+        _publish(None)
+        self._tags.update_snapshot(None)
+        if self._file:
+            self._start()
+
+    def _pick_map(self):
+        if not self._map_picker:
+            self._map_picker = FilePickerDialog(
+                "Select Translator mapping", allow_multi_selection=False,
+                item_filter_fn=lambda item: item.is_folder or item.name.lower().endswith(".json"),
+                apply_button_label="Load", click_apply_handler=self._load_map,
+                click_cancel_handler=lambda *_: self._map_picker.hide())
+        self._map_picker.show()
+
+    def _load_map(self, filename, directory):
+        self._map_picker.hide()
+        if not filename or not self._file or not self._file.snapshot:
+            return
+        url = urlsplit(directory)
+        if url.scheme == "file":
+            directory = url2pathname(("//" + url.netloc if url.netloc else "") + url.path)
+        try:
+            path = Path(directory) / filename
+            self._rules = load_rules(path, self._file.snapshot.source)
+        except (ValueError, OSError) as exc:
+            self._mapping_label.text = "Load failed · previous settings retained"
+            self._mapping_label.tooltip = str(exc)
+            return
+        self._mapping_label.text = f"{path.name}  ({len(self._rules)})"
+        self._mapping_label.tooltip = str(path)
+        self._refresh_map()
 
     def _browse(self):
         if not self._picker:
@@ -87,6 +137,7 @@ class TranslatorExtension(omni.ext.IExt):
         self._close_source()
         self._file = file
         self._source_button.enabled = False
+        self._map_button.enabled = False
         self._tags.update_snapshot(None)
         self._task = asyncio.ensure_future(self._watch(file, self._timeout.as_int, notice))
         if file:
@@ -99,7 +150,7 @@ class TranslatorExtension(omni.ext.IExt):
                 try:
                     snapshot = await asyncio.to_thread(file.read)
                     status = publication_status(snapshot, timeout)
-                    _publish(snapshot, status)
+                    _publish(snapshot, status, self._rules)
                 except Exception as exc:
                     snapshot, status = None, None
                     _publish(None)
@@ -145,6 +196,7 @@ class TranslatorExtension(omni.ext.IExt):
         by_field = group_measurements(get_latest_measurements())
         self._tags.update_snapshot(snapshot, by_field)
         self._source_button.enabled = snapshot is not None
+        self._map_button.enabled = snapshot is not None
         window = get_active_viewport_window()
         if not window:
             self._detach()
@@ -153,6 +205,11 @@ class TranslatorExtension(omni.ext.IExt):
         self._mount(window)
         self._badge.refresh(self._tags.selected, by_field, status, idle_status)
         self._status.text = f"{status}  ·  {snapshot.source}" if snapshot else notice
+        if snapshot and self._rules is not None:
+            issues = sum(m.status in ("Unmapped", "Mapping changed", "Duplicate")
+                         for m in get_latest_measurements())
+            missing = len(self._rules.keys() - snapshot.tags.keys())
+            self._status.text += f"  ·  Review {issues}  ·  Absent {missing}"
 
     def _detach(self):
         if self._frame:
@@ -168,6 +225,7 @@ class TranslatorExtension(omni.ext.IExt):
         self._close_source()
         self._source_button.enabled = False
         self._file = None
+        self._map_button.enabled = False
         self._tags.update_snapshot(None)
         self._status.text = "Stopped"
 
@@ -175,5 +233,7 @@ class TranslatorExtension(omni.ext.IExt):
         self._stop()
         if self._picker:
             self._picker.destroy()
+        if self._map_picker:
+            self._map_picker.destroy()
         remove_menu_items(self._menu, "Window")
         self._window.destroy()

@@ -1,4 +1,4 @@
-# Only the receiver sources and project instructions belong in the repository.
+# Project sources and guides. Build outputs stay local.
 /*
 !/.gitignore
 !/.gitattributes
@@ -28,5 +28,17 @@
 
 !/exts/
 !/kit-tools/
+!/translator/
+/translator/*
+!/translator/gui.py
+!/translator/workbook.py
+!/translator/translator.spec
+!/translator/translator.ico
+!/translator/README.md
+!/translator/example.usda
+!/translator/example-mapping.xlsx
+!/translator/example-mapping.json
+!/translator/mapping.png
+!/translator/results.png
 __pycache__/
 *.pyc

@@ -1,0 +1,198 @@
+#usda 1.0
+(
+    customLayerData = {
+        string opcuaFormat = "hd.opcua.receiver/telemetry/1"
+    }
+    defaultPrim = "Telemetry"
+)
+
+def Scope "Telemetry"
+{
+    custom token opcua:connection = "Disconnected"
+    custom string opcua:publishedAt = "2026-01-01T00:00:01.000+00:00"
+    custom bool opcua:publishing = 0
+    custom string opcua:source = "opc.tcp://example.invalid:4840/process"
+
+    def Scope "Tags"
+    {
+        def Scope "T_1001_749ce227ce5f353084f31b0af2ebc64da6de11ce4fdaf06883d1b866b6e6b655"
+        {
+            custom string opcua:browseName = "A001"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=130","display_name":"배관","browse_name":"배관","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=201","display_name":"EQ_001","browse_name":"EQ_001","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=1001","display_name":"A001","browse_name":"A001","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A001"
+            custom string opcua:identifier = "i=1001"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A001"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 4.575
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_1002_e65271993df959f5f79886bf684bd25980b2447991556ae92c24a7b1603999f1"
+        {
+            custom string opcua:browseName = "A002"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=130","display_name":"배관","browse_name":"배관","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=201","display_name":"EQ_001","browse_name":"EQ_001","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=1002","display_name":"A002","browse_name":"A002","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A002"
+            custom string opcua:identifier = "i=1002"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A002"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 0.57
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_1003_38185e6cfba31996bf88e6abb954c25cfc59b6ac1f3a6709b556844294f2ac2a"
+        {
+            custom string opcua:browseName = "A003"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=130","display_name":"배관","browse_name":"배관","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=201","display_name":"EQ_001","browse_name":"EQ_001","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=1003","display_name":"A003","browse_name":"A003","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A003"
+            custom string opcua:identifier = "i=1003"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A003"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 16.633
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_2001_1f3670ce5e6eedd92804739f2d27efe92ad2288e7929f98001dd609795d551d3"
+        {
+            custom string opcua:browseName = "A001"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=130","display_name":"배관","browse_name":"배관","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=202","display_name":"EQ_002","browse_name":"EQ_002","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=2001","display_name":"A001","browse_name":"A001","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A001"
+            custom string opcua:identifier = "i=2001"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A001"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 5.25
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_2002_d19c9e012e3c6a92305f7bc5cb11a5cb3024afd689a8cfb736d35b7f9170c15a"
+        {
+            custom string opcua:browseName = "A002"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=130","display_name":"배관","browse_name":"배관","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=202","display_name":"EQ_002","browse_name":"EQ_002","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=2002","display_name":"A002","browse_name":"A002","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A002"
+            custom string opcua:identifier = "i=2002"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A002"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 26.2
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_2003_5db22543899ef11ee1ced3af28aa95ddfce6de64958aa268f2ff07e3a1f85e76"
+        {
+            custom string opcua:browseName = "A003"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=130","display_name":"배관","browse_name":"배관","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=202","display_name":"EQ_002","browse_name":"EQ_002","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=2003","display_name":"A003","browse_name":"A003","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A003"
+            custom string opcua:identifier = "i=2003"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A003"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 12.4
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_3001_51a548610900b6b8fdd44b87ab4032ed7e22d0c004a67df1a11d6cb8049f6642"
+        {
+            custom string opcua:browseName = "A001"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=140","display_name":"분리기","browse_name":"분리기","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=203","display_name":"EQ_003","browse_name":"EQ_003","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=3001","display_name":"A001","browse_name":"A001","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A001"
+            custom string opcua:identifier = "i=3001"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A001"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 68.4
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_3002_aa5dd82a2e7c53f955256d488b7a47c2e7e7a2967875ad92247cd6580ba59ae0"
+        {
+            custom string opcua:browseName = "A002"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=140","display_name":"분리기","browse_name":"분리기","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=203","display_name":"EQ_003","browse_name":"EQ_003","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=3002","display_name":"A002","browse_name":"A002","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A002"
+            custom string opcua:identifier = "i=3002"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A002"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 16.3
+            custom string opcua:valueType = "Double"
+        }
+
+        def Scope "T_3003_2bb3a5c1cfe22e9f196189f1ec2622b6761fc98b568bcf1aa6d31130cd0ad5e8"
+        {
+            custom string opcua:browseName = "A003"
+            custom string opcua:browseNamespaceUri = "urn:example:process"
+            custom string opcua:browsePaths = '[[{"namespace_uri":"http://opcfoundation.org/UA/","identifier":"i=85","display_name":"Objects","browse_name":"Objects","browse_uri":"http://opcfoundation.org/UA/","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=110","display_name":"공정 A","browse_name":"공정 A","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=140","display_name":"분리기","browse_name":"분리기","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=203","display_name":"EQ_003","browse_name":"EQ_003","browse_uri":"urn:example:process","kind":"Object"},{"namespace_uri":"urn:example:process","identifier":"i=3003","display_name":"A003","browse_name":"A003","browse_uri":"urn:example:process","kind":"Variable"}]]'
+            custom string opcua:dataType = "Double"
+            custom string opcua:displayName = "A003"
+            custom string opcua:identifier = "i=3003"
+            custom string opcua:namespaceUri = "urn:example:process"
+            custom string opcua:quality = "Good"
+            custom string opcua:receivedAt = "2026-01-01T00:00:01.000+00:00"
+            custom token opcua:sampleState = "Stale"
+            custom string opcua:serverDisplayName = "A003"
+            custom string opcua:serverUnit = ""
+            custom string opcua:sourceTimestamp = "2026-01-01T00:00:01.000+00:00"
+            custom string opcua:unit = ""
+            custom double opcua:value = 2.12
+            custom string opcua:valueType = "Double"
+        }
+    }
+}
