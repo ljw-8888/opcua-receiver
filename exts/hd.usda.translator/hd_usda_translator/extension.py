@@ -12,7 +12,7 @@ from omni.kit.window.filepicker import FilePickerDialog
 
 from . import get_latest_measurements
 from .badges import group_measurements
-from .measurements import TAG_DEFAULTS, TEST_NAMESPACE, _publish, trial_rules
+from .measurements import TAG_DEFAULTS, _publish
 from .mapping import load_rules
 from .overlay import ScreenBadge
 from .source_view import SourceWindow
@@ -41,9 +41,6 @@ class TranslatorExtension(omni.ext.IExt):
             with ui.HStack(height=28, spacing=6):
                 ui.Label("Tag mapping", width=115)
                 self._mapping_label = ui.Label("No mapping", elided_text=True)
-                self._trial_button = ui.Button("Test tags", width=84, enabled=False,
-                                               tooltip="Map unmapped tags from the test server.",
-                                               clicked_fn=self._use_test_tags)
                 self._map_button = ui.Button("Load JSON...", width=100, enabled=False, clicked_fn=self._pick_map)
                 ui.Button("Clear", width=95, clicked_fn=self._clear_map)
             with ui.HStack(height=26, spacing=6):
@@ -73,16 +70,6 @@ class TranslatorExtension(omni.ext.IExt):
         self._mapping_label.tooltip = ""
         self._refresh_map()
 
-    def _use_test_tags(self):
-        if self._file and self._file.snapshot:
-            additions = trial_rules(self._file.snapshot, self._rules)
-            if additions:
-                self._rules = self._rules | additions
-                self._mapping_label.text = f"Test tags added ({len(self._rules)} total)"
-                self._refresh_map()
-            else:
-                self._status.text = "No new test tags to map."
-
     def _refresh_map(self):
         _publish(None)
         self._tags.update_snapshot(None)
@@ -109,7 +96,7 @@ class TranslatorExtension(omni.ext.IExt):
             path = Path(directory) / filename
             self._rules = load_rules(path, self._file.snapshot.source)
         except (ValueError, OSError) as exc:
-            self._mapping_label.text = "Load failed · previous settings retained"
+            self._mapping_label.text = "Check JSON and server address · previous settings retained"
             self._mapping_label.tooltip = str(exc)
             return
         self._mapping_label.text = f"{path.name}  ({len(self._rules)})"
@@ -151,7 +138,6 @@ class TranslatorExtension(omni.ext.IExt):
         self._close_source()
         self._file = file
         self._source_button.enabled = False
-        self._trial_button.enabled = False
         self._map_button.enabled = False
         self._tags.update_snapshot(None)
         self._task = asyncio.ensure_future(self._watch(file, self._timeout.as_int, notice))
@@ -219,8 +205,6 @@ class TranslatorExtension(omni.ext.IExt):
         self._tags.update_snapshot(snapshot, by_field)
         self._source_button.enabled = snapshot is not None
         self._map_button.enabled = snapshot is not None
-        self._trial_button.enabled = bool(snapshot and any(
-            key[1] == TEST_NAMESPACE and key not in self._rules for key in snapshot.tags))
         window = get_active_viewport_window()
         if not window:
             self._detach()
@@ -230,7 +214,7 @@ class TranslatorExtension(omni.ext.IExt):
         self._badge.refresh(self._tags.selected, by_field, status, idle_status)
         self._status.text = f"{status}  ·  {snapshot.source}" if snapshot else notice
         if snapshot:
-            issues = sum(m.status in ("Unmapped", "Mapping changed", "Duplicate", "Check unit", "Out of range")
+            issues = sum(m.status in ("Unmapped", "Mapping changed", "Duplicate", "Check unit", "Unit unknown", "Out of range")
                          for m in get_latest_measurements())
             missing = len((self._rules or {}).keys() - snapshot.tags.keys())
             if not self._rules:
@@ -253,7 +237,6 @@ class TranslatorExtension(omni.ext.IExt):
         self._source_button.enabled = False
         self._file = None
         self._map_button.enabled = False
-        self._trial_button.enabled = False
         self._tags.update_snapshot(None)
         self._status.text = "Stopped"
 

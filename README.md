@@ -31,7 +31,7 @@ cd opcua-receiver-app
 
 ### 태그 수신과 저장
 
-1. **서버 연결** 탭에 Endpoint URL을 입력하고 **연결**을 누른다. 시험 서버는 `opc.tcp://218.52.73.150:4840/hd/`, 보안 정책은 `None`, 사용자 인증은 `Anonymous`다. 현장 서버에서는 담당자가 제공한 주소와 보안 설정을 사용한다.
+1. **서버 연결** 탭에 Endpoint URL을 입력하고 **연결**을 누른다. 시험 서버는 `opc.tcp://218.52.73.150:4840`, 보안 정책은 `None`, 사용자 인증은 `Anonymous`다. 현장 서버에서는 담당자가 제공한 주소와 보안 설정을 사용한다.
 2. **서버 항목 → Objects → Telemetry**에서 `Stream/1/Pressure`와 `Stream/1/Temperature`를 체크한다. 주소를 아는 태그는 **태그 관리**에서 Namespace URI와 NodeId로 직접 등록한 뒤 **수신할 태그 목록**에 추가해도 된다.
 3. **서버 연결** 탭에서 저장 형식과 결과 파일을 고르고 **수신·저장 시작**을 누른다. 출력 경로는 기존 폴더 안의 파일명까지 지정한다. 압력·온도의 값과 단위가 표에 뜨고 **마지막 저장 성공** 시각이 바뀌면 수신과 저장이 동작한 것이다.
 
@@ -43,6 +43,12 @@ cd opcua-receiver-app
 연결에 실패하면 **서버 연결 → 진단 기록 저장**을 눌러 오류가 발생한 단계와 오류 코드를 확인한다. [진단 기록 읽는 법](opcua-test/receiver-guide.md#연결이-안-될-때)
 
 [Windows·Ubuntu 수신기 GUI 가이드](opcua-test/receiver-guide.md)
+
+### Windows에서 변환 결과 확인
+
+수신기가 갱신하는 USDA를 **USDA-Translator.exe → USDA 열기**에서 연다. 시험 서버라면 **JSON 불러오기**에서 [시험 서버용 매핑](translator/test-server/test-server-mapping.json)을 선택한다. **변환 결과**에서 `Stream 1 Pressure`를 검색하면 해당 배관의 압력과 단위가 보인다.
+
+다른 서버의 태그는 원본 경로를 확인한 뒤 대상과 측정 항목을 지정한다. 여러 행을 편집할 때는 **Excel 일괄 편집**을 사용한다. [Windows 매핑 가이드](translator/README.md) · [시험 서버용 편집 파일](translator/test-server/test-server-mapping.xlsx)
 
 <a id="asyncua-rebuild"></a>
 <a id="테스트와-빌드"></a>
@@ -109,7 +115,7 @@ Kit을 다시 열 때도 두 확장을 사용하려면 각각 **Autoload**를 �
 
 ### Kit 수신기에서 로컬 USDA 저장
 
-1. **Window → OPC UA Settings**를 연다. **서버 연결** 탭에 사용할 Endpoint를 입력하고 **연결**을 누른다. 시험 서버는 `opc.tcp://218.52.73.150:4840/hd/`이며, `None`과 `Anonymous`로 연결한다.
+1. **Window → OPC UA Settings**를 연다. **서버 연결** 탭에 사용할 Endpoint를 입력하고 **연결**을 누른다. 시험 서버는 `opc.tcp://218.52.73.150:4840`이며, `None`과 `Anonymous`로 연결한다.
 2. **Objects → Telemetry**에서 확인할 태그를 고른다. 처음 시험할 때는 `Stream/1/Pressure`와 `Stream/1/Temperature`를 선택한다.
 3. **저장 형식**에서 `USD (.usda)`를 선택하고, Kit을 실행 중인 PC의 기존 폴더에 `telemetry.usda`를 지정한다. **수신·저장 시작**을 눌러 최근 저장 시각이 갱신되는지 확인한다. [Kit 수신기 가이드](exts/hd.opcua.receiver/docs/README.md)
 
@@ -117,12 +123,12 @@ Kit을 다시 열 때도 두 확장을 사용하려면 각각 **Autoload**를 �
 
 같은 Kit 앱에서 **Window → Live USDA Translator → Open USDA...**로 수신기가 쓰고 있는 파일을 연다. 처음에는 모든 태그가 미매핑 상태다.
 
-- **시험 서버**에서는 **Test tags**를 누른다. 시험용 Stream과 Equipment 태그에만 규칙을 적용한다.
-- **설비별 코드**는 [Windows용 Translator](translator/README.md)에서 같은 USDA를 열고 변환 대상·측정 항목·출력 단위를 지정한다. **매핑 저장**으로 만든 JSON을 Kit의 **Load JSON...**에서 불러온다.
+- **시험 서버**에서는 **Load JSON...**으로 [시험 서버용 매핑](translator/test-server/test-server-mapping.json)을 연다. 113개를 모두 수신하면 112개를 변환하고 `System/Heartbeat`는 제외한다.
+- **설비별 코드**는 [Windows용 Translator](translator/README.md)에서 같은 USDA를 열고 변환 대상·측정 항목·출력 단위를 지정한다. **매핑 설정 → 저장**으로 만든 JSON을 Kit의 **Load JSON...**에서 불러온다.
 
 **Badge tags**에서 표시할 항목을 고른다. `No tag`가 뜨면 수신 목록과 적용한 매핑을 확인한다.
 
-서버 없이 시험할 때는 [예제 USDA](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Test tags**를 누른다. 수신 종료 시점에 저장한 파일이므로 배지는 `Stopped`를 표시한다. **View source**에서 Stream 1의 저장된 압력 `4.575 barG`를 확인할 수 있다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) · [현장 태그에 맞게 파서 수정하기](exts/hd.usda.translator/docs/updating-the-parser.md)
+서버 없이 시험할 때는 [예제 USDA](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Load JSON...**에서 [예제 매핑](exts/hd.usda.translator/docs/examples/telemetry-mapping.json)을 고른다. 수신 종료 시점에 저장한 파일이므로 배지는 `Stopped`를 표시한다. **View source**에서 Stream 1의 저장된 압력 `4.575 barG`를 확인할 수 있다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) · [현장 태그에 맞게 파서 수정하기](exts/hd.usda.translator/docs/updating-the-parser.md)
 
 ### 시각화 확장에서 전체 측정값 받기
 

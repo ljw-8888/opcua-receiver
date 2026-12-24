@@ -935,6 +935,7 @@ class Panel(QWidget):
         else:
             dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
             dialog.setOption(QFileDialog.Option.DontConfirmOverwrite)
+            dialog.selectFile("server-tags.xlsx" if op == "export" else "receiver-tags.json")
         client = self.receiver.client
         dialog.fileSelected.connect(lambda path: self.invoke(lambda: self.list_file(op, path, client)))
         dialog.open()
@@ -954,7 +955,7 @@ class Panel(QWidget):
                 except ValueError as exc:
                     if str(exc) == "Endpoint mismatch":
                         raise ValueError("현재 연결한 서버와 목록에 저장된 서버 주소가 다릅니다.") from exc
-                    raise ValueError("수신기에서 저장한 태그 목록(.json)을 선택하세요.") from exc
+                    raise ValueError("수신기에서 저장한 태그 목록(.json)을 선택하세요. 매핑 설정은 Translator에서 엽니다.") from exc
                 checked = await check_selection(self.receiver, records, self.registrations.get(self.receiver.url))
                 self.confirm_selection(client, *checked)
                 return
@@ -1069,7 +1070,8 @@ class Panel(QWidget):
     def pick_file(self):
         excel = self.get("format") == EXCEL
         path, _ = QFileDialog.getSaveFileName(self, "새 파일 이름 입력 또는 기존 파일 선택",
-                                              self.get(self.file_key), "Excel (*.xlsx)" if excel else "USDA (*.usda)",
+                                              self.get(self.file_key) or ("telemetry.xlsx" if excel else "telemetry.usda"),
+                                              "Excel (*.xlsx)" if excel else "USDA (*.usda)",
                                               options=QFileDialog.Option.DontConfirmOverwrite)
         if path:
             self.set_field(self.file_key, path if Path(path).suffix else path + (".xlsx" if excel else ".usda"))

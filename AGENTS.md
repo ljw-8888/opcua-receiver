@@ -22,12 +22,12 @@
 | 사용자의 질문 | 답할 내용 |
 |---|---|
 | Windows 또는 Ubuntu에서 무엇을 실행해? | Windows x64는 릴리스의 `OPCUA-Receiver.exe`를 실행한다. Ubuntu x86-64는 압축을 풀고 그 폴더에서 `./OPCUA-Receiver`를 실행한다. 사용자의 운영체제에 해당하는 다운로드와 실행 순서를 안내한다. [Windows](README.md#windows-데스크톱-실행) · [Ubuntu](README.md#ubuntu-데스크톱-실행) |
-| 서버 주소만 알면 태그를 볼 수 있어? | 시험 서버는 **서버 연결**에 `opc.tcp://218.52.73.150:4840/hd/`를 입력하고 **연결**을 누른다. 기본 설정은 `None`과 `Anonymous`다. **연결됨 · 수신 대기**가 뜨면 **Objects → Telemetry**를 열고 `Stream/1/Pressure`를 체크한다. 조회할 때 Namespace URI를 직접 입력할 필요는 없다. 다른 서버에서는 허용된 인증 방식과 계정의 조회 권한에 따라 보이는 항목이 달라진다. [GUI 가이드](opcua-test/receiver-guide.md) |
+| 서버 주소만 알면 태그를 볼 수 있어? | 시험 서버는 **서버 연결**에 `opc.tcp://218.52.73.150:4840`를 입력하고 **연결**을 누른다. 기본 설정은 `None`과 `Anonymous`다. **연결됨 · 수신 대기**가 뜨면 **Objects → Telemetry**를 열고 `Stream/1/Pressure`를 체크한다. 조회할 때 Namespace URI를 직접 입력할 필요는 없다. 다른 서버에서는 허용된 인증 방식과 계정의 조회 권한에 따라 보이는 항목이 달라진다. [GUI 가이드](opcua-test/receiver-guide.md) |
 | 주소를 이미 아는 태그는 어떻게 추가해? | 데스크톱 **태그 관리**에서 시험 온도의 Namespace URI `urn:hd:opcua:test:v1`와 NodeId `s=Stream/1/Temperature`를 넣고 **등록**한다. 위쪽에서 등록한 행을 골라 **↓ 수신할 태그 목록에 추가**를 눌러야 이번 수신 대상이 된다. 표시명과 단위는 선택 사항이다. 이미 조회한 태그의 URI는 데스크톱 수신 표의 **NodeId** 위에 마우스를 올리면 확인할 수 있다. [직접 등록 예](opcua-test/receiver-guide.md#2-주소를-아는-태그-직접-추가하기) |
 | 연결됐는데 표가 비어 있어. 어디까지 해야 해? | **수신할 태그 목록**에서 체크한 항목을 확인한다. 데스크톱은 **서버 연결**에서 출력 형식과 파일을 지정한 뒤 **수신·저장 시작**을 누른다. 표의 마지막 수신값·품질은 태그 수신을, **마지막 저장 성공** 시각은 파일 갱신을 확인하는 곳이다. Kit 수신기에서는 **수신만 시작**으로 파일 없이 값부터 볼 수도 있다. [Kit 수신기 가이드](exts/hd.opcua.receiver/docs/README.md) |
 | Excel과 USDA 중 무엇을 선택해? | Excel은 선택한 태그의 최신값을 시트에서 대조할 때 쓴다. 기본 저장 주기는 5초다. 원본을 Excel에서 열어 저장이 지연되면 닫고 **Excel 저장값 보기**를 이용한다. Translator와 연동할 때는 데스크톱에서 **USDA (.usda)**, Kit에서 **USD (.usda)**를 고른다. 기본은 1초이며, 기존 폴더에 `telemetry.usda`처럼 파일명까지 지정한다. [저장 방법](opcua-test/receiver-guide.md) |
 | Kit에는 어떤 폴더를 등록해? | 수신기와 Translator를 함께 쓰려면 저장소를 복제한다. 같은 PC의 Kit 앱에서 **Window → Extensions → 톱니바퀴 → Extension Search Paths**에 저장소의 `exts` 폴더를 추가한다. `hd.opcua.receiver`와 `hd.usda.translator`를 켜면 **Window**에 **OPC UA Settings**와 **Live USDA Translator**가 보인다. [경로 예와 설치 순서](README.md#omniverse-kit에서-시작하기) |
-| 지금 서버 없이도 확인할 수 있어? | Translator의 **Open USDA...**로 [저장된 예제](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Test tags**를 누른다. 수신을 끝낸 파일이라 배지의 `Stopped`가 정상이다. **View source**로 1번 배관의 저장된 압력 `4.575 barG`를 본다. 실시간 시험에서는 수신기가 계속 갱신 중인 파일을 연다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) |
+| 지금 서버 없이도 확인할 수 있어? | Translator의 **Open USDA...**로 [저장된 예제](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Load JSON...**에서 [예제 매핑](exts/hd.usda.translator/docs/examples/telemetry-mapping.json)을 고른다. 수신을 끝낸 파일이라 배지의 `Stopped`가 정상이다. **View source**로 1번 배관의 저장된 압력 `4.575 barG`를 본다. 실시간 시험에서는 수신기가 계속 갱신 중인 파일을 연다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) |
 
 예를 들어 이제 막 연결했다면 “압력 하나만 골라 Excel에 저장하려면?”으로 이어간다. 배지에서 압력을 확인했다면 “같은 값을 우리 배관 옆에 띄우려면?”이 다음 질문이다.
 
@@ -41,10 +41,10 @@
 |---|---|
 | 시험 서버 | 태그 식별자 `s=Stream/1/Pressure`의 값은 `4.575`, 단위는 `barG`다. |
 | Kit 수신기 | 선택한 태그를 구독한다. 로컬 USDA에서 `/Telemetry/Tags` 아래 해당 태그에 `opcua:identifier`, `opcua:value`, `opcua:unit` 등을 기록한다. |
-| Translator | **Test tags**를 적용하면 이 시험 태그에서 `Stream/1`은 대상 `Stream 1`, `Pressure`는 항목 `Pressure`로 해석한다. 그래픽팀이 읽을 한 행은 `m.target`, `m.quantity`, `m.value`, `m.unit` 순으로 보면 **Stream 1 / Pressure / 4.575 / barG**다. |
+| Translator | [시험 서버용 매핑](translator/test-server/test-server-mapping.json)에서 이 태그의 대상은 `Stream 1`, 측정 항목은 `Pressure`다. 그래픽팀이 읽을 한 행은 `m.target`, `m.quantity`, `m.value`, `m.unit` 순으로 보면 **Stream 1 / Pressure / 4.575 / barG**다. |
 | 그래픽 확장 | `("Stream 1", "Pressure")`를 1번 배관 압력 칸에 한 번 연결한다. 이후 그 행에서 온 값과 단위로 **4.575 barG**를 표시한다. |
 
-Kit Translator에서 **Load JSON...**으로 매핑을 불러온다. 시험 서버는 **Test tags**로도 매핑할 수 있다. 매핑하지 않은 행은 `Unmapped`이며 값은 `None`이다. 같은 Kit 앱에서 `from hd_usda_translator import get_latest_measurements`로 가져와 호출한다. 반환형은 `tuple[Measurement, ...]`다. 파일에 담긴 태그마다 읽기 전용 객체 하나가 들어 있고, **값 하나는 `m.value`**로 꺼낸다. 함수는 Translator가 메모리에 준비한 최근 한 회분을 돌려준다. 그래픽 확장에서 서버에 재접속하거나 USDA와 NodeId를 다시 파싱할 필요는 없다. [측정값 정의와 반환 함수](exts/hd.usda.translator/hd_usda_translator/measurements.py)
+Kit Translator에서 **Load JSON...**으로 매핑을 불러온다. Windows에서는 **USDA 열기 → JSON 불러오기 → 변환 결과** 순서로 확인한다. [매핑 가이드](translator/README.md)를 참고한다. 매핑하지 않은 행은 `Unmapped`이며 값은 `None`이다. 같은 Kit 앱에서 `from hd_usda_translator import get_latest_measurements`로 가져와 호출한다. 반환형은 `tuple[Measurement, ...]`다. 파일에 담긴 태그마다 읽기 전용 객체 하나가 들어 있고, **값 하나는 `m.value`**로 꺼낸다. 함수는 Translator가 메모리에 준비한 최근 한 회분을 돌려준다. 그래픽 확장에서 서버에 재접속하거나 USDA와 NodeId를 다시 파싱할 필요는 없다. [측정값 정의와 반환 함수](exts/hd.usda.translator/hd_usda_translator/measurements.py)
 
 ### 화면 칸이 여러 개면 어떻게 연결하나?
 

@@ -2,7 +2,7 @@
 import hashlib
 import json
 import os
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,10 +11,10 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from hd_usda_translator.mapping import make_rule, signature, validate
+from hd_usda_translator.mapping import make_exclusion, make_rule, signature, validate
 
 HEADERS = ("서버 경로", "원본 태그", "수신 단위", "대상", "측정 항목", "출력 단위", "설명",
-           "자료형", "NodeId", "Namespace URI", "Endpoint", "원본 확인")
+           "자료형", "NodeId", "Namespace URI", "Endpoint", "원본 확인", "행 확인")
 RESULT = ("대상", "측정 항목", "값", "단위", "설명", "상태", "품질", "서버 경로", "원본 태그",
           "원본값", "수신 단위", "NodeId", "Namespace URI", "Endpoint", "수신 시각 (UTC)")
 
@@ -60,11 +60,22 @@ def finish(book, sheet, path):
     path = Path(path)
     if path.suffix.lower() != ".xlsx":
         raise ValueError("Excel 파일명을 .xlsx로 지정하세요.")
+    if path.exists():
+        previous = load_workbook(path, read_only=True, keep_links=False)
+        try:
+            if previous.sheetnames != [sheet.title]:
+                raise ValueError("다른 용도의 Excel 파일입니다. 새 파일명을 지정하세요.")
+        finally:
+            previous.close()
     sheet.auto_filter.ref = sheet.dimensions
     with TemporaryDirectory(dir=path.parent) as tmp:
         pending = Path(tmp) / "tags.xlsx"
         book.save(pending)
         os.replace(pending, path)
+
+
+def row_digest(columns):
+    return hashlib.sha256(json.dumps(columns).encode()).hexdigest()
 
 
 def original(key, sample):
@@ -101,31 +112,48 @@ def original_matches(key, sample, cols):
 
 
 def template(path, snapshot, rules):
-    book, sheet = create_sheet("태그 매핑", HEADERS, (51, 25, 15, 22, 23, 15, 28, 15, 32, 36, 44, 14), True)
+    book, sheet = create_sheet("태그 매핑", HEADERS, (51, 25, 15, 22, 23, 15, 28, 15, 32, 36, 44, 14, 14), True)
     for col, text in zip("DEFG", (
-        "예시  Stream 1, Tank 1. 대상과 측정 항목을 함께 입력하세요.",
+        "예시  Stream 1, Tank 1. 제외하려면 대상에 ‘제외’만 입력하고 측정 항목과 출력 단위는 비우세요.",
         "예시  Pressure, Temperature, Level. 비워 둔 행은 기존 매핑을 유지합니다.",
-        "수신 단위가 없으면 실제 단위를 기입하세요. 비워 두면 수신 단위를 씁니다.",
+        "수신 단위가 없으면 실제 단위를 기입하세요. 비우면 수신 단위를 씁니다. 단위가 없는 항목에는 ‘단위 없음’을 입력하세요.",
         "선택 사항. 예시  분리기 입구 압력")):
         sheet[col + "1"].comment = Comment(text, "USDA Translator")
     sheet.column_dimensions["L"].hidden = True
+    sheet.column_dimensions["M"].hidden = True
     for i, (key, sample) in enumerate(sorted(snapshot.tags.items()), 2):
         src = original(key, sample)
         rule = rules.get(key)
-        fields = (rule.target, rule.quantity, rule.unit, rule.description) if rule and rule.matches(sample) else ("",) * 4
-        append(sheet, i, (*src[:3], *fields, *src[3:]), True)
+        fields = ("",) * 4
+        if rule and rule.matches(sample):
+            if rule.excluded:
+                fields = ("제외", "", "", rule.description)
+            else:
+                fields = (rule.target, rule.quantity, "단위 없음" if rule.unitless else rule.unit, rule.description)
+        append(sheet, i, (*src[:3], *fields, *src[3:], row_digest(src)), True)
     finish(book, sheet, path)
 
 
-def read_template(path, snapshot, rules):
+@dataclass
+class Review:
+    source: str = ""
+    entries: dict = field(default_factory=dict)
+    missing: list = field(default_factory=list)
+    changed: list = field(default_factory=list)
+
+
+def inspect_template(path, snapshot, rules):
+    report = Review()
     book = load_workbook(path, read_only=True, data_only=False, keep_links=False)
-    entries, issues, seen, lines = {}, [], set(), {}
+    entries, issues, seen, lines = report.entries, [], set(), {}
     try:
         if "태그 매핑" not in book.sheetnames:
-            raise ValueError("‘매핑 양식 저장’으로 만든 파일을 선택하세요.")
+            raise ValueError("Translator에서 ‘편집용 Excel 내보내기’로 만든 태그 매핑 파일을 선택하세요.")
         sheet = book["태그 매핑"]
         rows = sheet.iter_rows(max_col=len(HEADERS))
-        if tuple(c.value for c in next(rows, ())) != HEADERS:
+        header = tuple(c.value for c in next(rows, ()))
+        legacy = header == HEADERS[:-1] + (None,)
+        if header != HEADERS and not legacy:
             raise ValueError("열 이름과 순서를 원래 양식대로 유지하세요.")
         for line, cells in enumerate(rows, 2):
             if any(c.data_type == "f" for c in cells):
@@ -135,17 +163,33 @@ def read_template(path, snapshot, rules):
             fields = cols[3:7]
             if not any(v.strip() for v in fields):
                 continue
-            key = cols[10], cols[9], cols[8]
+            original_key = cols[10], cols[9], cols[8]
+            key = (snapshot.source, *original_key[1:])
+            src = cols[:3] + cols[7:12]
             sample = snapshot.tags.get(key)
-            if key in seen:
+            report.source = report.source or original_key[0]
+            if not all(original_key) or report.source != original_key[0]:
+                issues.append(f"{line}행  서버 주소나 태그 주소를 확인하세요.")
+            elif not legacy and row_digest(src) != cols[12]:
+                issues.append(f"{line}행  원본 열이 바뀌었습니다. 녹색 열만 편집하세요. {key[2]}")
+            elif key in seen:
                 issues.append(f"{line}행  태그 주소가 중복됩니다. {key[2]}")
+            elif legacy and sample is None:
+                issues.append(f"{line}행  구형 파일의 원본을 확인할 수 없습니다. {key[2]}")
             elif sample is None:
-                issues.append(f"{line}행  현재 USDA에 없는 주소입니다. {key[2]}")
-            elif not original_matches(key, sample, cols[:3] + cols[7:]):
-                issues.append(f"{line}행  원본 정보가 달라졌습니다. {key[2]}")
+                report.missing.append(key)
+            elif ((report.source != snapshot.source and (not sample.paths or not sample.data_type))
+                  or not original_matches(original_key, sample, src)):
+                report.changed.append(key)
             else:
                 try:
-                    entries[key] = make_rule(sample, *fields)
+                    target, quantity, unit, desc = (v.strip() for v in fields)
+                    if target == "제외" and not quantity and not unit:
+                        entries[key] = make_exclusion(sample, desc)
+                    else:
+                        unitless = unit == "단위 없음"
+                        entries[key] = make_rule(sample, target, quantity, "" if unitless else unit, desc,
+                                                 unitless=unitless)
                     lines[key] = line
                 except ValueError as exc:
                     issues.append(f"{line}행  {exc}")
@@ -154,6 +198,8 @@ def read_template(path, snapshot, rules):
         book.close()
     assigned = {}
     for key, rule in (rules | entries).items():
+        if rule.excluded:
+            continue
         ref = f"{lines[key]}행" if key in lines else f"기존 매핑 {key[2]}"
         if rule.output in assigned:
             issues.append(f"{assigned[rule.output]} · {ref}  {rule.target} / {rule.quantity} 중복")
@@ -161,10 +207,18 @@ def read_template(path, snapshot, rules):
             assigned[rule.output] = ref
     if issues:
         raise TemplateErrors(issues)
-    if not entries:
+    if not seen:
         raise ValueError("녹색 열에 대상과 측정 항목을 입력하세요.")
     validate(snapshot.source, rules | entries)
-    return entries
+    return report
+
+
+def read_template(path, snapshot, rules):
+    """Strict import for callers without an interactive review step."""
+    report = inspect_template(path, snapshot, rules)
+    if report.source != snapshot.source or report.changed or report.missing:
+        raise ValueError("서버 주소 또는 태그 정보가 다릅니다. Translator에서 원본을 확인하세요.")
+    return report.entries
 
 
 def export_results(path, snapshot, rules, rows):
@@ -172,7 +226,8 @@ def export_results(path, snapshot, rules, rows):
     for i, (key, m) in enumerate(rows.items(), 2):
         s = snapshot.tags[key]
         rule = rules.get(key)
-        append(sheet, i, (m.target, m.quantity if m.target else "", m.value, m.unit, rule.description if rule else "",
+        append(sheet, i, (m.target, m.quantity if m.target else "", m.value, "단위 없음" if rule and rule.unitless else m.unit,
+                          rule.description if rule else "",
                           m.status, s.quality, s.path_text, s.server_name or s.display_name, s.value,
                           s.unit, key[2], key[1], key[0], s.received_at))
     finish(book, sheet, path)

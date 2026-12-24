@@ -1,6 +1,7 @@
 """Session-local browse graph. Stable tag keys and exported paths never use namespace indexes."""
 import asyncio
 import json
+import re
 from collections import deque
 
 from asyncua import ua
@@ -17,12 +18,20 @@ def identity(info):
     return info["namespace_uri"], info["identifier"]
 
 
+def contains_word(text, word):
+    # An equipment number must not match a longer ID, a decimal or a version like v1.
+    if word.isdecimal():
+        return bool(re.search(r"(?<![a-z0-9.-])" + word + r"(?![a-z0-9.-])", text))
+    return word in text
+
+
 def matches(tag, query, alias="", parent=None):
-    common = " ".join((alias, tag["metric"], tag["node_id"], tag["namespace_uri"],
+    common = " ".join((alias, tag["metric"], tag["node_id"],
                        tag.get("browse_name", ""))).casefold()
-    words = [word for word in query.casefold().split() if word not in common]
+    words = [word for word in query.casefold().split() if not contains_word(common, word)
+             and (word.isdecimal() or word not in tag["namespace_uri"].casefold())]
     return not words or any(
-        (parent is None or parent in path[:-1]) and all(word in text for word in words)
+        (parent is None or parent in path[:-1]) and all(contains_word(text, word) for word in words)
         for path, text in zip(tag.get("paths", ()), tag.get("search_paths", ())))
 
 
@@ -34,7 +43,7 @@ def path_label(tag, parent=None, query=""):
     index = choices[0] if choices else 0
     if query and len(choices) > 1:
         words = query.casefold().split()
-        index = max(choices, key=lambda i: sum(w in tag["search_paths"][i] for w in words))
+        index = max(choices, key=lambda i: sum(contains_word(tag["search_paths"][i], w) for w in words))
     label = " › ".join(map(_name, paths[index][1:-1])) or "Objects"
     return label + (f" (+{len(paths)-1})" if len(paths) > 1 else "")
 

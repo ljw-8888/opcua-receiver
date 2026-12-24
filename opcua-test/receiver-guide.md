@@ -4,7 +4,7 @@ Windows와 Ubuntu의 조작 방법은 같다. 아래 화면은 Ubuntu에서 시�
 
 ## 1. 서버에 연결하고 태그 고르기
 
-1. **서버 연결** 탭의 서버 주소(Endpoint URL)에 `opc.tcp://218.52.73.150:4840/hd/`를 입력하고 **연결**을 누른다. 캡처의 `127.0.0.1`은 화면 촬영 당시 같은 PC에서 띄운 서버 주소다. 현장에서는 운영자가 준 Endpoint를 입력한다.
+1. **서버 연결** 탭의 서버 주소(Endpoint URL)에 `opc.tcp://218.52.73.150:4840`를 입력하고 **연결**을 누른다. 캡처의 `127.0.0.1`은 화면 촬영 당시 같은 PC에서 띄운 서버 주소다. 현장에서는 운영자가 준 Endpoint를 입력한다.
 2. 오른쪽 위에 **연결됨 · 수신 대기**가 뜨면 **서버 항목**에서 설비나 그룹을 누른다. 예시의 압력은 **Objects → Telemetry**에 있다.
 3. **태그 검색**에 `Stream/1/`을 입력하고 `Stream/1/Pressure`를 체크한다. 왼쪽의 `수신할 태그 목록 (1)`을 누르면 선택한 압력만 보인다.
 
@@ -98,7 +98,9 @@ Windows 실행 파일은 최근 접속 기록을 `%LOCALAPPDATA%\OPC UA Receiver
 
 ![USDA (.usda)를 선택한 파일 저장 영역. telemetry.usda 저장 완료, 1초 간격, 태그 2개가 표시된다.](guide-images/usda.png)
 
-같은 PC에서 Kit의 **Live USDA Translator**를 켜고 이 파일을 열면 배지로 압력과 온도를 확인할 수 있다. [Translator에서 파일 열기](../exts/hd.usda.translator/docs/README.md#실행) · [USDA 데이터 형식](../exts/hd.opcua.receiver/docs/README.md#usda-데이터-형식)
+수신할 태그 목록은 `receiver-tags.json`, 조회한 원본 목록은 `server-tags.xlsx`로 저장할 수 있다. 수신기에서 태그를 다시 고르거나 원본을 대조할 때 쓴다.
+
+[Windows Translator](../translator/README.md)에서 USDA를 연 뒤 **JSON 불러오기**로 매핑을 적용한다. Kit에서는 **Live USDA Translator → Open USDA... → Load JSON...** 순서로 같은 파일을 연다. 시험 서버에는 [시험 서버용 매핑](../translator/test-server/test-server-mapping.json)을 사용한다. [Translator에서 파일 열기](../exts/hd.usda.translator/docs/README.md#실행) · [USDA 데이터 형식](../exts/hd.opcua.receiver/docs/README.md#usda-데이터-형식)
 
 태그를 바꿀 때는 **수신 중지**를 누른 뒤 목록을 고친다. 표에는 마지막 값이 남고 서버 연결은 유지된다. 작업을 마치고 접속을 끊으려면 **연결 해제**를 누른다.
 

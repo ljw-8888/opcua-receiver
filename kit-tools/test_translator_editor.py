@@ -13,14 +13,17 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "translator"))
 from openpyxl import load_workbook
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 import gui
-from hd_usda_translator.mapping import load_rules, make_rule, save_rules
+from hd_usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
-from hd_usda_translator.measurements import TEST_NAMESPACE, _publish, get_latest_measurements, translate
-from workbook import TemplateErrors, export_results, read_template, template
+from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
+from workbook import TemplateErrors, export_results, inspect_template, read_template, template
 
+settings = tempfile.TemporaryDirectory()
+QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, settings.name)
 app = QApplication.instance() or QApplication([])
 gui.configure(app)
 
@@ -104,8 +107,8 @@ class EditorTests(unittest.TestCase):
         editor.dirty = False
         editor.close()
 
-    def test_first_open_trial_rule_clear_and_kit_handoff(self):
-        key = self.data.source, TEST_NAMESPACE, "s=Stream/1/LiquidFraction"
+    def test_first_open_explicit_rule_clear_and_kit_handoff(self):
+        key = self.data.source, "urn:hd:opcua:test:v1", "s=Stream/1/LiquidFraction"
         other = self.data.source, "urn:plant", key[2]
         sample = replace(self.sample, unit="fraction", server_unit="fraction", value=0.125, state="Current")
         snap = replace(self.data, tags={key: sample, other: sample}, connection="Connected", publishing=True,
@@ -117,8 +120,10 @@ class EditorTests(unittest.TestCase):
         self.assertTrue(all(not f.text() for f in w.inputs))
         self.assertFalse(w.apply_button.isEnabled())
         self.assertTrue(all(m.status == "Unmapped" and m.value is None for m in w.rows.values()))
-        with patch.object(w, "ask", return_value=True):
-            w.trial_button.click()
+        self.assertFalse(hasattr(w, "trial_button"))
+        for field, value in zip(w.inputs, ("Stream 1", "Liquid Fraction", "%")):
+            field.setText(value)
+        w.apply_button.click()
         self.assertEqual(list(w.rules), [key])
         self.assertEqual((w.items[key].text(3), w.items[key].text(8)), ("0.125", "fraction"))
         self.assertEqual((w.rows[key].value, w.rows[key].unit), (12.5, "%"))
@@ -133,6 +138,138 @@ class EditorTests(unittest.TestCase):
         self.assertTrue(all(m.status == "Unmapped" and m.value is None for m in get_latest_measurements()))
         self.assertTrue(all(not f.text() for f in w.inputs))
         w.dirty = False
+        w.close()
+
+    def test_exclude_and_explicit_unitless_round_trip(self):
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.load(ROOT / "translator/example.usda")
+        w.table.setCurrentItem(w.items[self.key])
+        for field, value in zip(w.inputs, ("S", "Count")):
+            field.setText(value)
+        w.apply_button.click()
+        self.assertEqual(w.category(self.key), "확인 필요")
+        self.assertEqual((w.rows[self.key].value, w.rows[self.key].status), (None, "Unit unknown"))
+        w.unitless.click()
+        w.apply_button.click()
+        self.assertEqual(w.rows[self.key].value, 4.575)
+        self.assertTrue(w.rules[self.key].unitless)
+        w.exclude_button.click()
+        self.assertEqual(w.rows[self.key].status, "Excluded")
+        w.undo_button.click()
+        self.assertEqual(w.category(self.key), "매핑 완료")
+        w.redo_button.click()
+        self.assertEqual(w.category(self.key), "제외")
+        w.clear_button.click()
+        self.assertEqual(w.category(self.key), "미매핑")
+        other = sorted(self.data.tags)[1:]
+        rules = {self.key: make_rule(self.sample, "Stream 1", "Count", unitless=True)}
+        rules.update({k: make_exclusion(self.data.tags[k]) for k in other})
+        xlsx, config = self.path / "map.xlsx", self.path / "map.json"
+        template(xlsx, self.data, rules)
+        save_rules(config, self.data.source, rules)
+        self.assertEqual(read_template(xlsx, self.data, {}), rules)
+        self.assertEqual(load_rules(config, self.data.source), rules)
+        w.dirty = False
+        w.close()
+
+    def test_pause_close_and_recent_file_is_opt_in(self):
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        file = ROOT / "translator/example.usda"
+        w.load(file)
+        w.pause_button.click()
+        w.poll()
+        self.assertIsNone(w.future)
+        self.assertFalse(w.timer.isActive() or w.watcher.files())
+        w.replace_rules(self.rules)
+        self.assertIn("일시정지", w.live.text())
+        w.write_json(self.path / "settings.json")
+        w.pause_button.click()
+        self.assertTrue(w.timer.isActive())
+        w.close_file.click()
+        self.assertFalse(w.timer.isActive() or w.rows or w.rules or w.items or w.undo_stack)
+        w.load(file)
+        self.assertFalse(w.rules or w.recent.isHidden())
+        with patch.object(w, "ask", return_value=True):
+            w.recent.click()
+        self.assertEqual(w.rules, self.rules)
+        w.close()
+
+    def test_only_verified_subset_can_cross_servers_with_confirmation(self):
+        source = "opc.tcp://other.invalid:4840"
+        new_key = (source, *self.key[1:])
+        old_key = next(k for k in self.data.tags if k != self.key)
+        second = (source, *old_key[1:])
+        rules = dict(self.rules)
+        for n, (k, sample) in enumerate(self.data.tags.items()):
+            if k not in rules:
+                rules[k] = make_rule(sample, f"Other {n}", "Pressure", "barG")
+        tags = {new_key: self.sample, second: replace(self.data.tags[old_key], data_type="Int16")}
+        snap = replace(self.data, source=source, tags=tags)
+        config = self.path / "old.json"
+        xlsx = self.path / "old.xlsx"
+        save_rules(config, self.data.source, rules)
+        template(xlsx, self.data, rules)
+        report = inspect_template(xlsx, snap, {})
+        self.assertEqual(report.entries, {new_key: self.rule})
+        self.assertEqual(report.changed, [second])
+        self.assertEqual(len(report.missing), 7)
+        with self.assertRaises(ValueError):
+            read_template(xlsx, snap, {})
+        with self.assertRaises(ValueError):
+            load_rules(config, source)
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.source = source
+        w.refresh(snap)
+        with patch.object(w, "ask", return_value=False) as ask:
+            w.load_json(config)
+        self.assertIn(source, ask.call_args.args[1])
+        self.assertFalse(w.rules)
+        with patch.object(w, "ask", return_value=True):
+            w.load_json(config)
+        self.assertEqual(w.rules, {new_key: self.rule})
+        self.assertTrue(w.dirty)
+        self.assertIsNone(w.mapping_path)
+        w.write_json(config)
+        self.assertEqual(load_rules(config, self.data.source), rules)
+        w.dirty = False
+        w.close()
+
+    def test_packaged_test_server_mapping_pair(self):
+        from receiver_gui import matches
+        base = ROOT / "translator/test-server"
+        endpoint, rules = read_rules(base / "test-server-mapping.json")
+        self.assertEqual(len(rules), 113)
+        self.assertEqual([k[-1] for k, r in rules.items() if r.excluded], ["s=System/Heartbeat"])
+        found = [node for (_, uri, node) in rules
+                 if matches(dict(metric=node[2:], node_id=node, namespace_uri=uri), "Stream 1 Pressure")]
+        self.assertEqual(found, ["s=Stream/1/Pressure"])
+        with closing(load_workbook(base / "test-server-mapping.xlsx", read_only=True)) as book:
+            raw = list(book.active.values)[1:]
+            self.assertEqual(len(raw), len(rules))
+            self.assertEqual({(r[10], r[9], r[8]) for r in raw}, set(rules))
+            for row in raw:
+                self.assertEqual(row[10], endpoint)
+                rule = rules[endpoint, row[9], row[8]]
+                fields = tuple(v or "" for v in row[3:7])
+                self.assertEqual(fields, ("제외" if rule.excluded else rule.target,
+                                          rule.quantity, rule.unit, rule.description))
+
+    def test_exact_stream_number_and_unrelated_json(self):
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        examples = ROOT / "exts/hd.usda.translator/docs/examples"
+        w.load(examples / "telemetry.usda")
+        with patch.object(w, "ask", return_value=True):
+            w.load_json(examples / "telemetry-mapping.json")
+        w.search.setText("Stream 1 Pressure")
+        self.assertEqual([k[2] for k, item in w.items.items() if not item.isHidden()], ["s=Stream/1/Pressure"])
+        unrelated = self.path / "receiver-tags.json"
+        unrelated.write_text('{"version": 1, "tags": []}')
+        w.write_json(unrelated)
+        self.assertEqual(unrelated.read_text(), '{"version": 1, "tags": []}')
         w.close()
 
     def test_matching_path_in_form_and_table_even_during_live_update(self):
@@ -332,7 +469,7 @@ class ReceiverIntegration(unittest.IsolatedAsyncioTestCase):
                     for key, sample in window.snapshot.tags.items():
                         if key[2].startswith("i="):
                             n = int(key[2][2:]) - 30000
-                            rules[key] = make_rule(sample, f"Stream {n // 4 + 1}", f"Reading {n % 4}", sample.unit)
+                            rules[key] = make_rule(sample, f"Stream {n // 4 + 1}", f"Reading {n % 4}", sample.unit, unitless=not sample.unit)
                     window.replace_rules(rules)
                     window.tabs.setCurrentIndex(1)
                     addr = (endpoint, "urn:catalog:fixture", "i=30000")

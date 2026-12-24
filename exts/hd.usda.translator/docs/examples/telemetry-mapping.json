@@ -1,0 +1,42 @@
+{
+  "format": "opcua.tag-map/1",
+  "source": "opc.tcp://example.invalid:4840/demo/",
+  "rules": [
+    {
+      "namespace_uri": "urn:hd:opcua:test:v1",
+      "identifier": "s=Stream/1/Pressure",
+      "target": "Stream 1",
+      "quantity": "Pressure",
+      "unit": "barG",
+      "description": "",
+      "signature": "8d9e424635f6134c8167446f3ba8e988f809aa95d86d2cc83786dda0f0a00ee8",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false
+    },
+    {
+      "namespace_uri": "urn:hd:opcua:test:v1",
+      "identifier": "s=Stream/1/Temperature",
+      "target": "Stream 1",
+      "quantity": "Temperature",
+      "unit": "degC",
+      "description": "",
+      "signature": "a93fbf05e4f41ce95058aca615f5f08e43d8a23eedfaa7f938d670e4275e2cfa",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false
+    },
+    {
+      "namespace_uri": "urn:hd:opcua:test:v1",
+      "identifier": "s=Stream/10/Pressure",
+      "target": "Stream 10",
+      "quantity": "Pressure",
+      "unit": "barG",
+      "description": "",
+      "signature": "8d9e424635f6134c8167446f3ba8e988f809aa95d86d2cc83786dda0f0a00ee8",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false
+    }
+  ]
+}
