@@ -1,6 +1,17 @@
 """Readable controls when a running host has already built a Latin-only font atlas."""
 
 ENGLISH = {
+    "하위 포함": "Include children", "다시 조회": "Refresh", "조회 중지": "Stop browsing",
+    "서버 경로": "Server path", "경로 미확인": "Unknown path",
+    "현재 목록에서 경로, 이름, NodeId 검색": "Search by path, name or NodeId",
+    "조회 중지 · 일부 결과": "Browse stopped · partial results",
+    "경로가 너무 많아 일부만 표시": "Path limit reached · partial results",
+    "{n}개 중 {m}개 선택": "{m} of {n} selected", "목록 내보내기": "Export list (.xlsx)",
+    "선택 저장": "Save selection", "선택 불러오기": "Load selection",
+    "목록에 추가": "Add to list", "취소": "Cancel",
+    "일치 {a}개 · 미조회 {b}개 · 변경 {c}개": "{a} matched · {b} not found · {c} changed",
+    "같은 이름의 파일이 있습니다. 새 파일명을 지정하세요.": "File exists. Choose a new name.",
+    "서버 주소가 다릅니다.": "The selection belongs to another endpoint.",
     "펼치기": "Expand", "접기": "Collapse",
     "OPC UA 데이터 수신": "OPC UA Receiver", "서버 연결": "Server", "보안 및 인증": "Security & identity",
     "태그 관리": "Tag management", "서버 주소 (Endpoint URL)": "Server endpoint", "연결": "Connect",

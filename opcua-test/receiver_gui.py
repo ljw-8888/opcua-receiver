@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt, QSignalBlocker, QStandardPaths
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QComboBox, QFileDialog, QGridLayout,
-    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
+    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
     QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWhatsThis, QWidget,
 )
 
@@ -24,6 +24,8 @@ from saved_preview import SavedPreview
 from telemetry import (LEGACY_PREFIX, NAMESPACE, Receiver, SECURITY_MODES, address_key, interval,
                        validate_endpoint)
 from latest_usda import UsdaOutput
+from tag_catalog import ROOT_NODE, matches, path_label
+from tag_files import check_selection, export_catalog, load_selection, save_selection
 
 
 ROOT = Path(__file__).resolve().parent
@@ -85,6 +87,12 @@ def configure_display(app):
         QPushButton[primary="true"]:hover { background: #174c35; }
         QPushButton#chosenView { text-align: left; font-weight: bold; background: #e5f2e9; color: #184c39; }
         QPushButton#chosenView:checked { background: #226044; color: white; }
+        QPushButton#allView { text-align: left; }
+        QPushButton#allView:checked { background: #226044; color: white; }
+        QMenu { background: white; border: 1px solid #b7c9bf; padding: 4px; }
+        QMenu::item { padding: 7px 14px; }
+        QMenu::item:selected { background: #e5f2e9; }
+        QMenu::item:disabled { color: #738078; }
         QPushButton:disabled, QPushButton[primary="true"]:disabled { background: #edf0ee; color: #738078; border-color: #d2dad5; }
     """)
 
@@ -108,6 +116,9 @@ class Panel(QWidget):
         self.visible_keys = set()
         self.browser_client = None
         self.browse_task = None
+        self.busy = False
+        self.recursive = False
+        self.browse_status = ""
         self.registrations = {}
         self.manual_selection = {}
         self.active_manual = {}
@@ -208,14 +219,22 @@ class Panel(QWidget):
         connect.setRowStretch(2, 1)
         line = QHBoxLayout()
         receive.addLayout(line)
+        self.scan_button = QPushButton("하위까지 조회")
+        self.scan_button.setToolTip("선택한 항목 아래의 모든 태그를 찾습니다. 서버 전체를 보려면 Objects를 선택하세요.")
+        self.scan_button.clicked.connect(self.scan_branch)
+        line.addWidget(self.scan_button)
+        line.addSpacing(10)
         line.addWidget(QLabel("수신 태그 검색"))
         self.search = QLineEdit()
-        self.search.setPlaceholderText("현재 목록에서 이름 또는 NodeId로 검색")
+        self.search.setPlaceholderText("경로, 이름, NodeId 검색")
         self.search.setAccessibleName("수신 태그 검색")
-        self.search.setToolTip("왼쪽에서 고른 그룹이나 수신할 태그 목록 안에서 검색합니다.")
+        self.search.setToolTip("현재 목록에서 경로, 이름, BrowseName, Namespace URI, NodeId를 검색합니다. 공백으로 여러 단어를 구분합니다.")
         self.search.setClearButtonEnabled(True)
         self.search.setMaximumWidth(310)
-        line.addWidget(self.search)
+        line.addWidget(self.search, 1)
+        self.scope = QLabel()
+        self.scope.setObjectName("groupHint")
+        line.addWidget(self.scope)
         line.addStretch()
         self.tree = QTreeWidget()
         self.group_hint = QLabel("왼쪽에서 설비나 그룹을 선택하세요.", self.tree.viewport())
@@ -226,27 +245,49 @@ class Panel(QWidget):
         self.group_hint.hide()
         line.addWidget(self.button("전체 선택", self.select_visible))
         line.addWidget(self.button("전체 선택 해제", self.deselect_visible))
-        self.tree.setColumnCount(6)
-        self.tree.setHeaderLabels(["항목", "NodeId", "마지막 수신값", "단위", "품질", "수신 시각 (UTC)"])
+        self.actions = QPushButton("목록 관리")
+        menu = QMenu(self.actions)
+        self.export_action = menu.addAction("현재 목록을 Excel로 내보내기…")
+        self.save_action = menu.addAction("수신할 태그 목록 저장…")
+        self.load_action = menu.addAction("수신할 태그 목록 불러오기…")
+        for action, operation in ((self.export_action, "export"), (self.save_action, "save"), (self.load_action, "load")):
+            action.triggered.connect(lambda checked=False, op=operation: self.choose_list_file(op))
+        self.actions.setMenu(menu)
+        line.addWidget(self.actions)
+        self.tree.setColumnCount(7)
+        self.tree.setHeaderLabels(["항목", "NodeId", "마지막 수신값", "단위", "품질", "수신 시각 (UTC)", "서버 경로"])
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().moveSection(6, 1)
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.itemChanged.connect(self.check_tag)
-        for i, width in enumerate((150, 280, 140, 80, 100)):
+        for i, width in enumerate((116, 120, 118, 64, 76, 132, 210)):
             self.tree.setColumnWidth(i, width)
         self.tree.header().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.tree.header().setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.browser_layout = QHBoxLayout()
         self.groups = QTreeWidget()
         self.groups.setHeaderLabel("서버 항목")
-        self.groups.setMinimumWidth(160)
+        self.groups.setMinimumWidth(190)
+        self.groups.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.groups.setIndentation(16)
         self.groups.currentItemChanged.connect(self.request_page)
+        self.groups.itemExpanded.connect(self.expand_cached)
         sidebar = QVBoxLayout()
         self.chosen_view = QPushButton("수신할 태그 목록 (0)")
         self.chosen_view.setObjectName("chosenView")
         self.chosen_view.setCheckable(True)
         self.chosen_view.clicked.connect(self.show_chosen)
+        self.all_view = QPushButton("조회한 태그 (0)")
+        self.all_view.setObjectName("allView")
+        self.all_view.setToolTip("이번 연결에서 조회한 모든 태그를 표시합니다.")
+        self.all_view.setCheckable(True)
+        self.all_view.clicked.connect(self.show_all)
         sidebar.addWidget(self.chosen_view)
+        sidebar.addWidget(self.all_view)
         sidebar.addWidget(self.groups, 1)
         self.browser_layout.addLayout(sidebar, 1)
         self.browser_layout.addWidget(self.tree, 4)
@@ -392,14 +433,29 @@ class Panel(QWidget):
         session = bool(self.receiver.task and not self.receiver.task.done())
         receiving = session and bool(self.receiver.selected)
         saving = self.recording is not None
-        editable = connected and not receiving
+        editable = connected and not receiving and not self.busy
         marked = bool(self.registered_tree.selectedItems())
         displayed = self.displayed_keys()
-        self.chosen_view.setEnabled(connected)
+        catalog = self.receiver.catalog
+        count = len(catalog.keys) if catalog else 0
+        self.all_view.setText(f"조회한 태그 ({count:,})")
+        self.scope.setText(f"{len(displayed):,}개 중 {len(displayed & self.chosen):,}개 선택" if connected else "")
+        self.groups.setEnabled(connected and not self.busy)
+        self.chosen_view.setEnabled(connected and not self.busy)
+        self.all_view.setEnabled(connected and not self.busy and bool(count))
+        self.scan_button.setEnabled(connected and (self.recursive or (not self.busy and self.groups.currentItem() is not None)))
+        self.scan_button.setText("조회 중지" if self.recursive else "하위까지 조회")
+        self.actions.setEnabled(connected and not self.busy)
+        self.export_action.setText(f"현재 목록 {len(displayed):,}개를 Excel로 내보내기…")
+        self.save_action.setText(f"수신할 태그 목록 {len(self.chosen):,}개 저장…")
+        self.export_action.setEnabled(bool(displayed))
+        self.save_action.setEnabled(bool(self.chosen))
+        self.load_action.setEnabled(editable)
+        self.search.setEnabled(connected and not self.busy)
         for name, enabled in (
             ("connect", not session), ("disconnect", session),
             ("export_diagnostics", bool(self.diagnostics.events)),
-            ("start", connected and bool(self.chosen) and not saving),
+            ("start", connected and bool(self.chosen) and not saving and not self.busy),
             ("pause_receiving", receiving or saving), ("stop", saving),
             ("pick_file", not saving), ("select_visible", editable and bool(displayed - self.chosen)),
             ("deselect_visible", editable and bool(displayed & self.chosen)),
@@ -446,7 +502,7 @@ class Panel(QWidget):
                 self.registered_tree.setCurrentItem(item)
 
     def check_tag(self, item, column):
-        if column == 0:
+        if column == 0 and not self.receiver.selected and not self.busy:
             key = item.data(0, Qt.ItemDataRole.UserRole)
             if item.checkState(0) == Qt.CheckState.Checked:
                 self.chosen.add(key)
@@ -463,11 +519,14 @@ class Panel(QWidget):
         return {key for key in self.visible_keys if key in self.items and not self.items[key].isHidden()}
 
     def select_visible(self):
+        if self.busy or self.receiver.selected:
+            return
         self.chosen.update(self.displayed_keys())
         self.sync_tree()
 
     def deselect_visible(self):
-        self.deselect_keys(self.displayed_keys())
+        if not self.busy and not self.receiver.selected:
+            self.deselect_keys(self.displayed_keys())
 
     def remove_from_list(self):
         if self.receiver.selected:
@@ -484,8 +543,20 @@ class Panel(QWidget):
             self.visible_keys.difference_update(keys)
         self.sync_tree()
 
+    def show_all(self):
+        if not self.receiver.catalog:
+            return
+        self.groups.setCurrentItem(None)
+        self.chosen_view.setChecked(False)
+        self.all_view.setChecked(True)
+        self.visible_keys = set(self.receiver.catalog.keys)
+        self.search.clear()
+        self.sync_tree()
+        self.note.setText("이번 연결에서 조회한 태그입니다. " + self.browse_status)
+
     def show_chosen(self):
         self.groups.setCurrentItem(None)
+        self.all_view.setChecked(False)
         self.chosen_view.setChecked(True)
         self.visible_keys = self.chosen.copy()
         self.search.clear()
@@ -552,8 +623,8 @@ class Panel(QWidget):
         self.paused_samples = None
         self.receiver.tags.clear()
         self.receiver.select([])
-        self.tree.clear()
         self.items.clear()
+        self.tree.clear()
         self.manual_selection.clear()
         self.active_manual.clear()
         self.refresh_registrations()
@@ -567,18 +638,39 @@ class Panel(QWidget):
         with QSignalBlocker(self.tree):
             self.update_rows()
         group = self.groups.currentItem()
-        self.group_hint.setVisible(self.tabs.currentIndex() == 0 and self.receiver.state == "Connected"
-                                   and not self.visible_keys and group is not None and group.childCount() > 0)
+        if not self.receiver.client:
+            hint = "서버 주소를 입력하고 연결하세요."
+        elif self.busy:
+            hint = "조회 중…"
+        elif self.search.text().strip() and not self.displayed_keys():
+            hint = "검색 결과가 없습니다. 검색어 또는 왼쪽의 조회 범위를 확인하세요."
+        elif self.chosen_view.isChecked():
+            hint = "왼쪽에서 서버 항목을 고른 뒤 받을 태그를 체크하세요."
+        elif group and group.childCount():
+            hint = "왼쪽 항목을 선택하거나 ‘하위까지 조회’를 누르세요."
+        else:
+            hint = "표시할 태그가 없습니다."
+        self.group_hint.setText(hint)
+        self.group_hint.setVisible(self.tabs.currentIndex() == 0 and not self.displayed_keys())
         self.show_count()
 
     def update_rows(self):
         managing = self.tabs.currentIndex() == 2
         visible = self.chosen if managing else self.visible_keys
         query = "" if managing else self.search.text().strip().casefold()
-        checkable = not self.receiver.selected and self.receiver.state == "Connected"
+        group = self.groups.currentItem()
+        catalog = self.receiver.catalog
+        parent = (catalog.info.get(group.data(0, Qt.ItemDataRole.UserRole))
+                  if group and catalog and not managing else None)
+        checkable = not self.receiver.selected and self.receiver.state == "Connected" and not self.busy
         for tag in self.receiver.tags:
             key = tag["identifier"]
             if key not in visible:
+                if key in self.items:
+                    self.items[key].setHidden(True)
+                continue
+            label = self.manual_selection.get(key, tag)
+            if query and not matches(tag, query, label["metric"]):
                 if key in self.items:
                     self.items[key].setHidden(True)
                 continue
@@ -586,19 +678,23 @@ class Panel(QWidget):
             sample = samples.get(key,{})
             value = sample.get("value")
             shown = f"{value:.7g}" if isinstance(value, float) else ("" if value is None else str(value))
-            label = self.manual_selection.get(key, tag)
+            path = path_label(tag, parent, query)
             unit = label.get("unit_override") or sample.get("unit", tag["unit"])
-            values = (label["metric"], tag["node_id"], shown, unit,
-                      sample.get("quality", ""), sample.get("received_at", "").replace("T", " ").removesuffix("+00:00"))
+            stamp = sample.get("received_at", "").replace("T", " ").removesuffix("+00:00")
+            values = (label["metric"], tag["node_id"], shown, unit, sample.get("quality", ""),
+                      stamp[11:19], path or "경로 미확인")
             item = self.items.get(key)
             if item is None:
                 item = self.items[key] = QTreeWidgetItem(self.tree)
                 item.setData(0, Qt.ItemDataRole.UserRole, key)
-            item.setHidden(bool(query and not any(query in text.casefold() for text in (label["metric"], tag["node_id"]))))
+            item.setHidden(False)
+            item.setToolTip(6, tag.get("path_text") or "직접 등록한 태그는 서버에서 조회한 뒤 경로가 표시됩니다.")
+            item.setToolTip(0, label["metric"] + "\n" + tag.get("path_text", ""))
             flag = Qt.ItemFlag.ItemIsUserCheckable
             if bool(item.flags() & flag) != checkable:
                 item.setFlags(item.flags() | flag if checkable else item.flags() & ~flag)
-            item.setToolTip(1, tag["namespace_uri"])
+            item.setToolTip(1, tag["namespace_uri"] + "\n" + tag["node_id"])
+            item.setToolTip(5, stamp)
             item.setCheckState(0, Qt.CheckState.Checked if key in self.chosen else Qt.CheckState.Unchecked)
             for col, text in enumerate(values):
                 if item.text(col) != text:
@@ -608,47 +704,208 @@ class Panel(QWidget):
         if self.browse_task:
             self.browse_task.cancel()
         self.browser_client = self.receiver.client
+        self.recursive = self.busy = False
+        self.browse_status = ""
+        self.receiver.browse_note = ""
         self.chosen_view.setChecked(False)
+        self.all_view.setChecked(False)
         self.groups.clear()
         self.visible_keys.clear()
+        self.search.clear()
         if self.browser_client:
             root = QTreeWidgetItem(self.groups, ["Objects"])
-            root.setData(0, Qt.ItemDataRole.UserRole, "i=85")
+            root.setData(0, Qt.ItemDataRole.UserRole, ROOT_NODE)
             self.groups.setCurrentItem(root)
 
     def request_page(self, item, previous=None):
-        if self.browse_task:
-            self.browse_task.cancel()
-        self.visible_keys.clear()
         if item is None:
             return
         self.chosen_view.setChecked(False)
+        self.all_view.setChecked(False)
+        self.search.clear()
+        catalog = self.receiver.catalog
         node = item.data(0, Qt.ItemDataRole.UserRole)
-        self.note.setText(f"{item.text(0)} 항목 조회 중…")
-        self.browse_task = self.invoke(lambda: self.load_group(item, node))
+        if catalog and node in catalog.children and not self.busy:
+            self.show_branch(item, node, False)
+            self.sync_tree()
+            return
+        self.begin_browse(item, recursive=bool(self.receiver.connections > 1 and self.chosen
+                                               and item.parent() is None))
+
+    def scan_branch(self):
+        if self.recursive:
+            self.browse_task.cancel()
+            self.scan_button.setEnabled(False)
+        elif not self.busy and self.groups.currentItem():
+            self.begin_browse(self.groups.currentItem(), recursive=True)
+
+    def begin_browse(self, item, recursive):
+        if self.browse_task:
+            self.browse_task.cancel()
+        node = item.data(0, Qt.ItemDataRole.UserRole)
+        self.visible_keys.clear()
+        self.note.setText(f"{item.text(0)} 조회 중…")
+        self.busy = True
+        self.recursive = recursive
+        self.browse_task = self.invoke(lambda: self.load_group(item, node, recursive))
+        self.browse_task.add_done_callback(self.browse_ended)
         self.sync_tree()
 
-    async def load_group(self, item, node):
+    def browse_ended(self, task):
+        # A second click can cancel the task before its coroutine even starts.
+        if task is self.browse_task and task.cancelled() and self.busy:
+            self.busy = self.recursive = False
+            self.note.setText("조회를 중지했습니다.")
+            self.sync_tree()
+
+    def expand_cached(self, item):
+        if not item.childCount() and self.receiver.catalog:
+            self.populate_children(item, item.data(0, Qt.ItemDataRole.UserRole))
+
+    def populate_children(self, item, node):
+        catalog = self.receiver.catalog
+        ancestors = set()
+        current = item
+        while current is not None:
+            ancestors.add(current.data(0, Qt.ItemDataRole.UserRole))
+            current = current.parent()
+        item.takeChildren()
+        for address, name in catalog.groups.get(node, ()):
+            if address not in ancestors:
+                child = QTreeWidgetItem(item, [name])
+                child.setData(0, Qt.ItemDataRole.UserRole, address)
+                child.setToolTip(0, name + "\n" + address)
+                if any(a not in ancestors for a, _ in catalog.groups.get(address, ())):
+                    child.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+
+    def show_branch(self, item, node, recursive):
+        catalog = self.receiver.catalog
+        self.populate_children(item, node)
+        item.setExpanded(True)
+        self.visible_keys = catalog.scope(node, recursive)
+        for tag in self.receiver.tags:
+            if tag["namespace_uri"] == NAMESPACE and tag["node_id"] in self.definitions:
+                tag["asset"] = self.definitions[tag["node_id"]]["asset"]
+        warnings = []
+        if catalog.cancelled:
+            warnings.append("조회 중지 · 일부 결과")
+        if catalog.failures:
+            warnings.append(f"조회 실패 {len(catalog.failures)}곳")
+            for reason in set(catalog.failures.values()):
+                self.diagnostics.record(f"태그 조회 실패  {reason}")
+            self.diagnostics.checkpoint()
+        if catalog.truncated:
+            warnings.append("경로가 너무 많아 일부만 표시")
+        self.browse_status = " · ".join(warnings)
+        scope = "하위 포함" if recursive else "바로 아래"
+        self.note.setText(" · ".join(filter(None, [item.text(0), scope, f"태그 {len(self.visible_keys):,}개",
+                                                   self.browse_status])))
+        self.diagnostics.record(f"태그 조회  {self.receiver.browse_note}")
+
+    async def load_group(self, item, node, recursive):
+        def progress(visited, count):
+            if recursive:
+                self.note.setText(f"{item.text(0)} 하위 조회 중 · 항목 {visited:,}개 확인 · 태그 {count:,}개 발견")
+
         try:
-            keys = await self.receiver.browse(node)
+            await self.receiver.browse(node, recursive=recursive, progress=progress, metadata=False)
+        except asyncio.CancelledError:
+            if not recursive:
+                return
         except Exception as exc:
             self.diagnostics.record(f"태그 조회 실패  {error_code(exc)}")
             self.diagnostics.checkpoint()
             raise
-        if self.browser_client is not self.receiver.client or item is not self.groups.currentItem():
+        finally:
+            if self.browse_task is asyncio.current_task():
+                self.recursive = self.busy = False
+                self.sync_tree()
+        if (self.browser_client is self.receiver.client and self.browser_client
+                and self.browse_task is asyncio.current_task() and item is self.groups.currentItem()):
+            self.show_branch(item, node, recursive)
+            self.sync_tree()
+            if not recursive and self.visible_keys:
+                await self.receiver.metadata(self.visible_keys)
+                self.sync_tree()
+
+    def choose_list_file(self, op):
+        names = {"load": "수신할 태그 목록 불러오기", "save": "수신할 태그 목록 저장", "export": "현재 목록 내보내기"}
+        suffix = ".xlsx" if op == "export" else ".json"
+        dialog = QFileDialog(self, names[op], "", f"{suffix[1:].upper()} (*{suffix})")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setDefaultSuffix(suffix[1:])
+        if op == "load":
+            dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        else:
+            dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+            dialog.setOption(QFileDialog.Option.DontConfirmOverwrite)
+        client = self.receiver.client
+        dialog.fileSelected.connect(lambda path: self.invoke(lambda: self.list_file(op, path, client)))
+        dialog.open()
+
+    async def list_file(self, op, path, client):
+        if not client or self.receiver.client is not client or self.busy:
             return
-        item.takeChildren()
-        for group in self.receiver.folders:
-            child = QTreeWidgetItem(item, [group["name"]])
-            child.setData(0, Qt.ItemDataRole.UserRole, group["node_id"])
-        item.setExpanded(True)
-        self.visible_keys = set(keys)
-        for tag in self.receiver.tags:
-            if tag["namespace_uri"] == NAMESPACE and tag["node_id"] in self.definitions:
-                tag["asset"] = self.definitions[tag["node_id"]]["asset"]
+        self.busy = True
         self.sync_tree()
-        self.diagnostics.record(f"태그 조회 완료  {self.receiver.browse_note}")
-        self.note.setText(f"{item.text(0)} · 하위 항목 {item.childCount()}개 · 태그 {len(keys)}개")
+        self.note.setText("태그 정보 확인 중…")
+        try:
+            if op == "load":
+                if self.receiver.selected:
+                    raise ValueError("수신을 중지한 뒤 목록을 불러오세요.")
+                try:
+                    records = load_selection(path, self.receiver.url)
+                except ValueError as exc:
+                    if str(exc) == "Endpoint mismatch":
+                        raise ValueError("현재 연결한 서버와 목록에 저장된 서버 주소가 다릅니다.") from exc
+                    raise ValueError("수신기에서 저장한 태그 목록(.json)을 선택하세요.") from exc
+                checked = await check_selection(self.receiver, records)
+                self.confirm_selection(client, *checked)
+                return
+            keys = self.displayed_keys() if op == "export" else self.chosen.copy()
+            if not keys:
+                raise ValueError("저장할 태그가 없습니다.")
+            failed = await self.receiver.metadata(keys)
+            tags = [t.copy() for t in self.receiver.tags if t["identifier"] in keys]
+            if op == "export":
+                await asyncio.to_thread(export_catalog, path, self.receiver.url, tags)
+            else:
+                await asyncio.to_thread(save_selection, path, self.receiver.url, tags, self.manual_selection.copy())
+            self.note.setText(f"{Path(path).name} 저장 완료 · 태그 {len(tags):,}개"
+                              + (f" · 상세 정보 미확인 {failed}개" if failed else ""))
+        except FileExistsError:
+            self.note.setText("같은 이름의 파일이 있습니다. 새 파일명을 지정하세요.")
+        finally:
+            if self.browser_client is client:
+                self.busy = False
+                self.sync_tree()
+
+    def confirm_selection(self, client, valid, overrides, missing, changed):
+        summary = f"일치 {len(valid)}개 · 미조회 {len(missing)}개 · 정보 변경 {len(changed)}개"
+        self.note.setText(summary)
+        box = QMessageBox(self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setWindowTitle("수신할 태그 목록 확인")
+        box.setText(summary)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        if missing or changed:
+            box.setDetailedText("\n".join([f"미조회  {i}" for i in missing] + [f"정보 변경  {i}" for i in changed]))
+        if valid:
+            box.setInformativeText("일치하는 태그만 수신할 태그 목록에 추가합니다. 이미 선택한 항목은 그대로 둡니다.")
+            apply = box.addButton("목록에 추가", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+
+            def accept():
+                if self.receiver.client is not client or self.receiver.selected:
+                    return
+                self.manual_selection.update({k: v for k, v in overrides.items() if k not in self.chosen})
+                self.chosen.update(valid)
+                self.show_chosen()
+                self.note.setText(summary)
+            apply.clicked.connect(accept)
+        else:
+            box.setInformativeText("추가할 태그가 없습니다. Objects에서 ‘하위까지 조회’ 후 다시 확인하세요.")
+        box.open()
 
     async def add(self):
         if self.receiver.client is None:
@@ -799,6 +1056,9 @@ class Panel(QWidget):
             await asyncio.shield(self.recording)
 
     async def disconnect(self):
+        if self.browse_task:
+            self.browse_task.cancel()
+            await asyncio.gather(self.browse_task, return_exceptions=True)
         self._final_connection = "Disconnected"
         await self.stop()
         active = self.receiver.task and not self.receiver.task.done()
@@ -807,6 +1067,8 @@ class Panel(QWidget):
             self.diagnostics.record(f"연결 해제  마지막 단계  {self.diagnostics.stage}")
             self.diagnostics.checkpoint()
         self.receiver.select([])
+        self.reset_browser()
+        self.sync_tree()
         self.connection_error.hide()
         self.note.setText("서버에 연결한 뒤 수신할 태그를 선택하세요.")
         self.update_controls()

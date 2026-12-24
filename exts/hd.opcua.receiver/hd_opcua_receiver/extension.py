@@ -15,12 +15,14 @@ from . import language
 from .language import tr
 from .receiver import SECURITY_MODES
 from .session import ROOT_NODE, SAVED_FIELDS, Session
+from .tag_catalog import matches, path_label
+from .tag_files import check_selection, export_catalog, load_selection, save_selection
 
 _active = None
 TITLE = "OPC UA Settings"
 PAGE_SIZE = 50
 ICONS = Path(__file__).resolve().parents[1] / "data"
-TABLE_WEIGHTS = (3, 4, 2, 1, 1, 3)
+TABLE_WEIGHTS = (3, 3, 2, 1, 1, 3, 4)
 TREE_ROW = 32
 TREE_INDENT = 22
 STYLE = {
@@ -84,6 +86,9 @@ class OpcUaExtension(omni.ext.IExt):
         self._preview_page = 0
         self._tab = 0
         self._group = "all"
+        self._recursive = ui.SimpleBoolModel(True)
+        self._recursive.add_value_changed_fn(self._search_changed)
+        self._pending_list = None
         self._group_path = ()
         self._expanded = {ROOT_NODE}
         self._page = 0
@@ -143,7 +148,8 @@ class OpcUaExtension(omni.ext.IExt):
 
     @property
     def editable(self):
-        return self.session.receiver.state == "Connected" and not self.session.receiver.selected
+        return (self.session.receiver.state == "Connected" and not self.session.receiver.selected
+                and not self.session.scanning)
 
     def _value(self, key):
         return self._models[key].as_string
@@ -212,7 +218,10 @@ class OpcUaExtension(omni.ext.IExt):
             self._button(tr("연결 해제"), self._disconnect, lambda: receiver.state != "Disconnected", width=90)
         with ui.HStack(height=34, spacing=8):
             ui.Label(tr("수신 태그 검색"), width=115)
-            self._field("search", width=275, tooltip=tr("현재 목록에서 표시명 또는 NodeId 검색"))
+            self._field("search", width=240, tooltip=tr("현재 목록에서 경로, 이름, NodeId 검색"))
+            ui.CheckBox(model=self._recursive, width=24)
+            ui.Label(tr("하위 포함"), width=115)
+            self._scan_button = self._button(tr("다시 조회"), self._browse, lambda: bool(receiver.client), width=125)
             ui.Spacer()
             self._button(tr("전체 선택"), lambda: self.session.choose(self._filtered(), True),
                          self._can_select, width=112, name="bulk")
@@ -231,6 +240,17 @@ class OpcUaExtension(omni.ext.IExt):
             formats.enabled = not self.session.writer
             self._controls.append((formats, lambda: not self.session.writer))
             ui.Spacer()
+            self._button(tr("목록 내보내기"), lambda: self._pick("export"),
+                         lambda: bool(self._visible_keys) and not self.session.scanning, width=180)
+            self._button(tr("선택 저장"), lambda: self._pick("save"),
+                         lambda: bool(self.session.chosen) and bool(receiver.client) and not self.session.scanning, width=165)
+            self._button(tr("선택 불러오기"), lambda: self._pick("load"),
+                         lambda: self.editable and not self.session.scanning, width=165)
+        if self._pending_list:
+            with ui.HStack(height=28, spacing=5):
+                ui.Label(self._pending_list[-1], elided_text=True)
+                self._button(tr("목록에 추가"), lambda: self._accept_list(True), width=150)
+                self._button(tr("취소"), lambda: self._accept_list(False), width=86)
         with ui.HStack(height=26, spacing=4):
             ui.Label(tr("결과 파일"), width=100)
             self._field(file_key, enabled=lambda: not self.session.writer)
@@ -244,7 +264,8 @@ class OpcUaExtension(omni.ext.IExt):
             self._button(tr("수신만 시작"), lambda: self._start(False),
                          lambda: self.editable and bool(self.session.chosen), width=110)
             self._button(tr("수신·저장 시작"), lambda: self._start(True),
-                         lambda: receiver.state == "Connected" and bool(self.session.chosen) and not self.session.writer,
+                         lambda: receiver.state == "Connected" and bool(self.session.chosen)
+                         and not self.session.scanning and not self.session.writer,
                          width=132)
             self._button(tr("파일 저장 중지"), self.session.stop_save, lambda: bool(self.session.writer), width=130)
             self._button(tr("수신 중지"), self.session.pause, lambda: bool(receiver.selected), width=96)
@@ -259,8 +280,15 @@ class OpcUaExtension(omni.ext.IExt):
             self._content.rebuild()
 
     def _can_select(self):
-        return self.editable and bool(self._visible_keys) and (
-            self._group != "all" or not self.session.scanning)
+        return self.editable and bool(self._visible_keys) and not self.session.scanning
+
+    async def _browse(self):
+        if self.session.scanning:
+            await self.session.cancel_scan()
+        else:
+            node = ROOT_NODE if self._group in ("all", "chosen") else self._group
+            self.session.scan(node)
+            self._notice = ""
 
     def _connect(self):
         opts = self._options()
@@ -271,6 +299,7 @@ class OpcUaExtension(omni.ext.IExt):
                 raise ValueError(tr("사용자명을 입력하세요."))
             security.update(username=opts["username"], password=opts["password"])
         self.session.connect(opts["endpoint"], security)
+        self._pending_list = None
         self._group = "all"
         self._group_path = ()
         self._expanded = {ROOT_NODE}
@@ -359,19 +388,21 @@ class OpcUaExtension(omni.ext.IExt):
         elif self._group == "all":
             keys = s.catalog
         else:
-            keys = s.members.get(self._group, set())
+            catalog = s.receiver.catalog
+            keys = (catalog.scope(self._group, True) if catalog and self._recursive.as_bool
+                    and self._group in catalog.info else s.members.get(self._group, set()))
         query = self._value("search").casefold().strip() if self._tab == 0 else ""
-        return sorted(k for k in keys if not query or any(
-            query in s.overrides.get(k, s.tags[k])[field].casefold() for field in ("metric", "node_id")))
+        return sorted(k for k in keys if k in s.tags and (not query or matches(
+            s.tags[k], query, s.overrides.get(k, {}).get("metric", ""))))
 
     def _make_table(self):
         with ui.VStack(spacing=3):
             self._scope = ui.Label("", height=26, elided_text=True)
             with ui.HStack(height=28, spacing=4):
                 ui.Spacer(width=24)
-                titles = (tr("항목"), "NodeId", tr("마지막 수신값"), tr("단위"), tr("품질"), tr("수신 시각 (UTC)"))
-                for text, weight in zip(titles, TABLE_WEIGHTS):
-                    ui.Label(text, width=ui.Fraction(weight))
+                titles = (tr("항목"), "NodeId", tr("마지막 수신값"), tr("단위"), tr("품질"), tr("수신 시각 (UTC)"), tr("서버 경로"))
+                for i in (0, 6, 1, 2, 3, 4, 5):
+                    ui.Label(titles[i], width=ui.Fraction(TABLE_WEIGHTS[i]), elided_text=True, tooltip=titles[i])
             self._table = ui.ScrollingFrame()
             self._table.set_build_fn(self._build_rows)
             with ui.HStack(height=22, spacing=3):
@@ -393,12 +424,14 @@ class OpcUaExtension(omni.ext.IExt):
             scope = tr("전체 태그")
         else:
             scope = " / ".join(self._group_path)
-        self._scope.text = scope
+        self._scope.text = scope + "   ·   " + tr("{n}개 중 {m}개 선택").format(n=len(keys), m=len(s.chosen.intersection(keys)))
         self._scope.tooltip = scope
         pages = max(1, (len(keys) + PAGE_SIZE - 1) // PAGE_SIZE)
         self._page = min(max(0, self._page), pages - 1)
         self._count.text = tr("{n}개").format(n=len(keys)) + f" · {self._page + 1}/{pages}"
         self._cells.clear()
+        catalog = s.receiver.catalog
+        parent = catalog.info.get(self._group) if catalog and self._tab == 0 else None
         with ui.VStack(height=0, spacing=2):
             for key in keys[self._page * PAGE_SIZE:(self._page + 1) * PAGE_SIZE]:
                 tag = s.overrides.get(key, s.tags[key])
@@ -407,6 +440,10 @@ class OpcUaExtension(omni.ext.IExt):
                     ui.CheckBox(model=model, width=24, enabled=self.editable and not self._busy)
                     model.add_value_changed_fn(partial(self._check, key))
                     ui.Label(tag["metric"], width=ui.Fraction(TABLE_WEIGHTS[0]), elided_text=True, tooltip=tag["metric"])
+                    info = s.tags[key]
+                    route = path_label(info, parent, self._value("search")) or tr("경로 미확인")
+                    ui.Label(route, width=ui.Fraction(TABLE_WEIGHTS[6]), elided_text=True,
+                             tooltip=info.get("path_text", "") or route)
                     ui.Label(tag["node_id"], width=ui.Fraction(TABLE_WEIGHTS[1]), elided_text=True,
                              tooltip=f'{tag["namespace_uri"]}\n{tag["node_id"]}')
                     value = ui.Label("", width=ui.Fraction(TABLE_WEIGHTS[2]), elided_text=True)
@@ -519,8 +556,54 @@ class OpcUaExtension(omni.ext.IExt):
         self.session.persist(remove=self._marked)
         self._marked.clear()
 
+    async def _list_file(self, op, path, client):
+        s = self.session
+        receiver = s.receiver
+        if not client or receiver.client is not client or s.scanning:
+            return
+        try:
+            if op == "load":
+                if not self.editable:
+                    return
+                records = load_selection(path, receiver.url)
+                valid, overrides, missing, changed = await check_selection(receiver, records)
+                summary = tr("일치 {a}개 · 미조회 {b}개 · 변경 {c}개").format(
+                    a=len(valid), b=len(missing), c=len(changed))
+                self._notice = summary
+                self._pending_list = (client, valid, overrides, summary) if valid else None
+                self._content.rebuild()
+                return
+            keys = self._filtered() if op == "export" else sorted(s.chosen)
+            if not keys:
+                return
+            failed = await receiver.metadata(keys)
+            tags = [s.tags[key].copy() for key in keys]
+            if op == "export":
+                await asyncio.to_thread(export_catalog, path, receiver.url, tags)
+            else:
+                await asyncio.to_thread(save_selection, path, receiver.url, tags, s.overrides.copy())
+            self._notice = f"{path.name} · " + tr("{n}개").format(n=len(keys))
+            if failed:
+                self._notice += " · " + tr("조회할 수 없는 항목 {n}개").format(n=failed)
+        except FileExistsError:
+            self._notice = tr("같은 이름의 파일이 있습니다. 새 파일명을 지정하세요.")
+        except ValueError as exc:
+            self._notice = tr("서버 주소가 다릅니다.") if str(exc) == "Endpoint mismatch" else str(exc)
+
+    def _accept_list(self, apply):
+        client, valid, overrides, summary = self._pending_list
+        self._pending_list = None
+        s = self.session
+        if apply and self.editable and client is s.receiver.client and not s.scanning:
+            s.overrides.update({k: v for k, v in overrides.items() if k not in s.chosen})
+            s.choose(valid, True)
+            self._select_group("chosen")
+            self._notice = summary
+        self._content.rebuild()
+
     def _pick(self, key):
         from omni.kit.window.filepicker import FilePickerDialog
+        client = self.session.receiver.client
         if self._picker:
             self._picker.destroy()
         def apply(filename, dirname):
@@ -532,11 +615,19 @@ class OpcUaExtension(omni.ext.IExt):
                 return
             if filename:
                 path = Path(dirname) / filename
+                if key in ("export", "save", "load"):
+                    if not path.suffix:
+                        path = path.with_suffix(".xlsx" if key == "export" else ".json")
+                    self._picker.hide()
+                    self._call(self._list_file, key, path, client)
+                    return
                 if key in ("file", "usda_file") and not path.suffix:
                     path = path.with_suffix(".xlsx" if key == "file" else ".usda")
                 self._models[key].set_value(str(path))
             self._picker.hide()
-        title = {"file": "Excel file (.xlsx)", "usda_file": "Telemetry file (.usda)"}.get(key, "Certificate / Key")
+        title = {"file": "Excel file (.xlsx)", "usda_file": "Telemetry file (.usda)",
+                 "export": "Export current tag list (.xlsx)", "save": "Save selection (.json)",
+                 "load": "Load selection (.json)"}.get(key, "Certificate / Key")
         self._picker = FilePickerDialog(title,
                                         allow_multi_selection=False, apply_button_label="Select",
                                         click_apply_handler=apply,
@@ -616,6 +707,9 @@ class OpcUaExtension(omni.ext.IExt):
             await asyncio.sleep(.25)
             s = self.session
             s.update_client()
+            if self._pending_list and (s.receiver.client is not self._pending_list[0] or s.scanning or not self.editable):
+                self._pending_list = None
+                self._content.rebuild()
             self._update_excel()
             if self._preview and self._preview.visible and self._preview_data is not s.preview:
                 self._preview.frame.rebuild()
@@ -640,15 +734,16 @@ class OpcUaExtension(omni.ext.IExt):
             self._status.text = f"{state} · {detail}"
             if receiver.error and receiver.state != "Connected":
                 self._note.text = receiver.error + " · " + tr("주소나 인증 설정을 바꾸려면 연결을 해제하세요.")
-            elif s.scan_error:
-                self._note.text = tr("태그 조회 오류") + " · " + s.scan_error
             elif s.scanning:
-                self._note.text = tr("서버 태그 조회 중 · {n}개 발견").format(n=len(s.catalog))
+                self._note.text = tr("서버 태그 조회 중 · {n}개 발견").format(n=s.found)
             else:
-                self._note.text = tr(self._notice) + (" · " + tr("조회할 수 없는 항목 {n}개").format(n=s.skipped) if s.skipped else "")
+                self._note.text = " · ".join(filter(None, (
+                    tr(self._notice), s.scan_error, tr("조회할 수 없는 항목 {n}개").format(n=s.skipped) if s.skipped else "")))
+            if self._tab == 0:
+                self._scan_button.text = tr("조회 중지") if s.scanning else tr("다시 조회")
             for widget, enabled in self._controls:
                 widget.enabled = not self._busy and enabled()
-            revision = (s.revision, receiver.state, bool(receiver.selected), self._busy)
+            revision = (s.revision, receiver.state, bool(receiver.selected), self._busy, s.scanning)
             if self._revision != revision:
                 self._revision = revision
                 for frame in (self._browser, self._records, self._table):

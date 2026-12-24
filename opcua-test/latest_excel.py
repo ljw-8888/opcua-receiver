@@ -13,9 +13,11 @@ from telemetry import LEGACY_PREFIX, NAMESPACE, excel_value, load_tags
 
 
 HEADERS = ("설비", "항목", "값", "단위", "품질", "측정 시각", "수신 시각",
-           "연결 상태", "저장 시각", "Namespace URI", "NodeId", "Endpoint")
+           "연결 상태", "저장 시각", "Namespace URI", "NodeId", "Endpoint",
+           "서버 경로", "BrowseName", "원본 표시명", "서버 단위", "자료형")
 FIELDS = ("asset", "metric", "value", "unit", "quality", "source_timestamp", "received_at",
-          "connection", "saved_at", "namespace_uri", "identifier", "source")
+          "connection", "saved_at", "namespace_uri", "identifier", "source",
+          "path_text", "browse_name", "server_display_name", "server_unit", "data_type")
 MARKER = "OPC UA receiver snapshot v1"
 
 
@@ -75,7 +77,7 @@ def save_latest(path, rows, definitions, *, preview=False):
     for cell in sheet[1]:
         cell.font = Font(color="FFFFFF", bold=True)
         cell.fill = PatternFill("solid", fgColor="22613A")
-    for i, width in enumerate((22, 27, 20, 12, 18, 37, 37, 18, 37, 36, 46, 50), 1):
+    for i, width in enumerate((22, 27, 20, 12, 18, 37, 37, 18, 37, 36, 46, 50, 55, 26, 26, 14, 16), 1):
         sheet.column_dimensions[get_column_letter(i)].width = width
     mapped = [r for r in rows if r["namespace_uri"] == NAMESPACE and r["identifier"] in definitions]
     layout = result_sheet(book, "HYSYS", create=bool(mapped))
@@ -102,7 +104,7 @@ def save_latest(path, rows, definitions, *, preview=False):
         layout.freeze_panes = "D5"
     for i, row in enumerate(rows, 2):
         for j, field in enumerate(FIELDS, 1):
-            literal(sheet.cell(i, j), row[field])
+            literal(sheet.cell(i, j), row.get(field, ""))
     temp = None
     try:
         with NamedTemporaryFile(dir=path.parent, suffix=".xlsx", delete=False) as f:
@@ -113,7 +115,7 @@ def save_latest(path, rows, definitions, *, preview=False):
                 raise OSError("저장 중 대상 파일이 변경되어 이번 저장을 건너뜁니다.")
             os.replace(temp, path)
         else:
-            os.link(temp, path)
+            (os.rename if os.name == "nt" else os.link)(temp, path)
         if preview:
             return {s.title: list(s.values) for s in (sheet, layout) if s is not None}
     finally:

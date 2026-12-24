@@ -17,6 +17,11 @@ from urllib.parse import urlsplit
 
 from asyncua import Client, ua
 
+if __package__:
+    from .tag_catalog import BATCH, Catalog, address_key
+else:
+    from tag_catalog import BATCH, Catalog, address_key
+
 ROOT = Path(__file__).resolve().parent.parent / "data"
 NAMESPACE = "urn:hd:opcua:test:v1"
 LEGACY_PREFIX = NAMESPACE.split(":")[1]
@@ -48,10 +53,6 @@ def parse_address(text, default_uri=''):
         raise ValueError('Numeric NodeId must be UInt32')
     uri = getattr(node, 'NamespaceUri', None) or (default_uri.strip() if not text.startswith('ns=') else '')
     return ua.NodeId(node.Identifier, node.NamespaceIndex, node.NodeIdType), uri
-
-
-def address_key(uri, local_id):
-    return json.dumps([uri, local_id], ensure_ascii=False)
 
 
 def validate_security(options):
@@ -120,7 +121,7 @@ async def read_metadata(node):
         for prop in await node.get_properties():
             if (await prop.read_browse_name()).Name in ("EngineeringUnits", "Unit"):
                 value = await prop.read_value()
-                unit = value.DisplayName.Text if isinstance(value, ua.EUInformation) else str(value)
+                unit = value.DisplayName.Text if isinstance(value, ua.EUInformation) else str(value or "")
                 break
     return variant_type.name, unit or ""
 
@@ -131,6 +132,7 @@ class Receiver:
         self.diagnostics = diagnostics
         self.tags = []
         self.folders = []
+        self.catalog = None
         self.namespaces = []
         self.selected = set()
         self.samples = {}
@@ -174,9 +176,10 @@ class Receiver:
 
     def select(self, identifiers):
         known = {tag["identifier"] for tag in self.tags}
-        if not set(identifiers) <= known:
+        identifiers = set(identifiers)
+        if not identifiers <= known:
             raise ValueError("Unknown selection; browse the server first")
-        self.selected = set(identifiers)
+        self.selected = identifiers
         self._previous_samples = {k: v for k, v in self._previous_samples.items() if k in self.selected}
         self._revision += 1
 
@@ -214,45 +217,61 @@ class Receiver:
         if await node.read_node_class() != ua.NodeClass.Variable:
             raise ValueError('Choose a Variable node, not an Object or Method')
         display = await node.read_display_name()
+        browse_name = await node.read_browse_name()
         data_type, unit = await read_metadata(node)
         if self.client is not client:
             raise ValueError("Server connection changed during tag lookup")
         key = address_key(uri, local)
         previous = next((t for t in self.tags if t['identifier'] == key), None)
-        if previous:
-            previous.update(unit=unit, data_type=data_type)
-        else:
-            self.tags.append(dict(identifier=key, namespace_uri=uri, node_id=local, asset='OPC UA',
-                                  metric=display.Text or local, unit=unit, data_type=data_type))
+        if not previous:
+            previous = dict(identifier=key, namespace_uri=uri, node_id=local, asset='OPC UA',
+                            metric=display.Text or browse_name.Name or local)
+            self.tags.append(previous)
+        previous.update(unit=unit, server_unit=unit, data_type=data_type, server_display_name=display.Text or "",
+                        browse_name=browse_name.Name or "", browse_uri=self.namespaces[browse_name.NamespaceIndex])
         return key
 
-    async def browse(self, text='ns=0;i=85', namespace_uri=''):
-        if not self.client:
+    async def metadata(self, keys):
+        """Resolve optional type and unit only for the requested measurements."""
+        client = self.client
+        wanted = set(keys)
+        pending = [tag for tag in self.tags if tag["identifier"] in wanted and not tag["data_type"]]
+        failed = 0
+        for start in range(0, len(pending), BATCH):
+            batch = pending[start:start+BATCH]
+            results = await asyncio.gather(*(self._subscription_node(client, t) for t in batch),
+                                           return_exceptions=True)
+            if self.client is not client:
+                raise ValueError("Connection changed during metadata lookup")
+            failed += sum(isinstance(result, Exception) for result in results)
+        return failed
+
+    async def browse(self, text='i=85', namespace_uri='', *, recursive=False, progress=None, metadata=True):
+        client = self.client
+        if not client:
             raise ValueError('Connect before browsing')
         node_id, _, _ = self._address(text, namespace_uri)
-        root = self.client.get_node(node_id)
-        refs = await root.get_children_descriptions()
-        self.folders = []
-        keys = []
-        failed = 0
-        for ref in refs:
-            if getattr(ref.NodeId, 'ServerIndex', 0) or getattr(ref.NodeId, 'NamespaceUri', None):
-                continue  # Remote ExpandedNodeIds require a separate server session.
-            address = ua.NodeId(ref.NodeId.Identifier, ref.NodeId.NamespaceIndex, ref.NodeId.NodeIdType).to_string()
-            if ref.NodeClass == ua.NodeClass.Variable:
-                try:
-                    keys.append(await self.add_node(address))
-                except (ua.UaStatusCodeError, ValueError):
-                    failed += 1
-            elif ref.NodeClass == ua.NodeClass.Object:
-                self.folders.append({'name': ref.DisplayName.Text or address, 'node_id': address})
-        self.browse_note = f'{len(refs)} children; {failed} unreadable variables'
+        start = node_id.to_string()
+        if self.catalog is None or self.catalog.client is not client:
+            self.catalog = Catalog(client, self.namespaces, self.tags)
+        catalog = self.catalog
+        await catalog.scan(start, recursive=recursive, progress=progress)
+        if self.client is not client:
+            raise ValueError("Connection changed during browse")
+        self.folders = [dict(name=name, node_id=node) for node, name in catalog.groups.get(start, ())]
+        keys = sorted(catalog.scope(start, recursive))
+        failed = await self.metadata(keys) if metadata else 0
+        self.browse_note = (f'{catalog.visited} nodes; {len(keys)} tags; '
+                            f'{len(catalog.failures)} browse errors; {failed} metadata errors')
         return keys
 
     async def _subscription_node(self, client, tag):
         node = client.get_node(self._resolve_tag(tag))
         if not tag["data_type"]:
-            tag["data_type"], tag["unit"] = await read_metadata(node)
+            kind, unit = await read_metadata(node)
+            if client is not self.client:
+                raise ValueError("Connection changed during tag lookup")
+            tag.update(data_type=kind, unit=unit, server_unit=unit)
         return node
 
     async def _subscribe(self, client, subscription):
@@ -341,8 +360,10 @@ class Receiver:
                     await secure_client(client, self.security)
                     async with client:
                         self.namespaces = await client.get_namespace_array()
+                        self.catalog = None
                         for tag in self.tags:
-                            tag.update(unit="", data_type="")
+                            tag.update(unit="", server_unit="", data_type="", paths=[], paths_json="[]",
+                                       path_text="", search_paths=[])
                         self.client = client
                         self.samples.clear()
                         self.heartbeat_at = None
@@ -368,6 +389,7 @@ class Receiver:
                         finally:
                             self.state = "Reconnecting"
                             self.client = None
+                            self.catalog = None
                             self.subscription_count = 0
                             self._previous_samples.update((k, v) for k, v in self.samples.items()
                                                           if k in self.selected and v.get("received_at"))
@@ -389,6 +411,7 @@ class Receiver:
                 retry = min(retry * 2, 10)
         finally:
             self.client = None
+            self.catalog = None
             self.state = "Disconnected"
             self.subscription_count = 0
 
@@ -467,6 +490,10 @@ class Receiver:
                 "saved_at": stamp, "source": self.url, "asset": tag["asset"],
                 "metric": tag["metric"], "unit": sample.get("unit", tag["unit"]), "identifier": tag['node_id'],
                 "namespace_uri": tag['namespace_uri'], 'data_type': sample.get("data_type", tag['data_type']),
+                "browse_paths": tag.get("paths_json", "[]"), "path_text": tag.get("path_text", ""),
+                "browse_name": tag.get("browse_name", ""), "browse_uri": tag.get("browse_uri", ""),
+                "server_display_name": tag.get("server_display_name", tag["metric"]),
+                "server_unit": tag.get("server_unit", tag["unit"]),
                 "value_type": sample.get("value_type", ""), "dimensions": sample.get("dimensions"),
                 "value": sample.get("value"), "raw_value": sample.get("raw_value"),
                 "quality": sample.get("quality", "Missing"), "status_code": sample.get("status_code"),

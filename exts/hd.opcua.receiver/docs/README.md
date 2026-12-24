@@ -26,7 +26,11 @@ Kit을 실행할 PC에서 저장소를 복제하고, 같은 Kit 앱에 **OPC UA 
 
 ![Objects / Telemetry 그룹의 검색 결과에서 압력을 선택한 Kit 설정 창](browse.png)
 
-**전체 선택**은 현재 그룹의 검색 결과를 다른 페이지까지 모두 선택한다. **전체 선택 해제**도 같은 범위에 적용된다. 서버 전체에서 찾을 때는 왼쪽의 **전체 태그**를 누른다. 이 목록에서는 태그 조회가 끝나면 **전체 선택**을 쓸 수 있다.
+**하위 포함**을 켜면 선택한 그룹 아래의 모든 설비에서 태그를 찾는다. 끄면 바로 아래의 태그만 보인다. **수신 태그 검색**에서 경로·표시명·BrowseName·Namespace URI·NodeId를 검색할 수 있다. 예를 들어 `EQ_002 A001`은 두 단어를 모두 포함하는 항목을 찾는다. 서버 경로에 마우스를 올리면 전체 경로를 확인할 수 있다.
+
+**전체 선택**은 현재 검색 결과를 다른 페이지까지 모두 선택한다. **전체 선택 해제**도 같은 범위에 적용된다. **조회 중지**를 누르면 지금까지 찾은 태그만 표시된다. **다시 조회**는 선택한 그룹과 그 아래를 다시 읽는다. 서버 전체에서 찾을 때는 왼쪽의 **전체 태그**를 누른다.
+
+**목록 내보내기**는 현재 검색 결과와 경로 상세를 새 Excel 파일에 기록한다. **선택 저장**은 수신할 태그 목록을 새 JSON 파일에 저장한다. 데스크톱에서 저장한 목록도 쓸 수 있다. 같은 서버에서 태그를 조회하고 **선택 불러오기**를 누른 뒤, 일치·미조회·변경 건수를 확인한다. **목록에 추가**를 누르면 일치한 항목만 기존 선택에 추가된다.
 
 ### 태그 주소로 추가하기
 
@@ -66,8 +70,12 @@ Excel과 USDA 사이를 바꿀 때는 **파일 저장 중지**를 누르고 형�
 | `/Telemetry` | `opcua:publishing`, `opcua:publishedAt` | 저장 중 여부와 파일을 마지막으로 갱신한 시각(UTC) |
 | `/Telemetry/Tags`의 자식 하나 | `opcua:namespaceUri`, `opcua:identifier`, `opcua:displayName` | Namespace URI, 인덱스를 제외한 NodeId(예: `s=Stream/1/Pressure`), 표시명 |
 | 같은 태그 | `opcua:dataType`, `opcua:valueType`, `opcua:value`, `opcua:unit` | 서버가 선언한 OPC UA 자료형, 수신한 Variant 자료형, 값, 표시 단위. 수동 단위 설정이 있으면 그 단위를 쓴다. |
+| 같은 태그 | `opcua:browsePaths` | 조회한 경로들을 담은 JSON 문자열. 각 경로는 Objects부터 태그까지 순서대로 담은 배열이다. 경로를 확인하지 못한 직접 등록 태그는 `[]`다. |
+| 같은 태그 | `opcua:browseName`, `opcua:browseNamespaceUri`, `opcua:serverDisplayName`, `opcua:serverUnit` | 서버의 BrowseName, 이름의 Namespace URI, 원래 표시명과 단위. 수동으로 입력한 별칭과 단위는 여기에 적용되지 않는다. |
 | 같은 태그 | `opcua:quality`, `opcua:sampleState` | OPC UA 품질명 및 이 값을 현재값으로 쓸 수 있는지 나타내는 상태 |
 | 같은 태그 | `opcua:sourceTimestamp`, `opcua:receivedAt` | 서버가 제공한 측정 시각과 수신기가 실제로 받은 시각(ISO 8601 UTC). 제공되지 않은 시각은 빈 문자열이다. |
+
+경로의 각 단계에는 `kind`, `display_name`, `browse_name`, `browse_uri`, `namespace_uri`, `identifier`가 있다. 이름에 `/`가 들어갈 수 있으므로 경로는 JSON 배열의 순서대로 읽는다. 같은 주소가 여러 경로에 있어도 Prim은 하나다. 기존 파일에는 경로 속성이 없을 수 있다.
 
 태그는 `(source, namespaceUri, identifier)`로 식별한다. Prim 이름에는 NodeId에서 따온 이름과 이 세 항목의 해시가 들어간다. 표시명을 바꾸거나 재연결로 Namespace 인덱스가 바뀌어도 경로는 같다. 다시 저장을 시작하면 현재 선택한 태그만 파일에 남는다.
 

@@ -3,21 +3,19 @@
 import asyncio
 import contextlib
 import json
-from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
-from asyncua import ua
 from filelock import FileLock
 
 from .language import tr
 from .latest_excel import hysys_definitions, save_latest
 from .latest_usda import UsdaOutput
 from .receiver import NAMESPACE, Receiver, address_key, interval
+from .tag_catalog import ROOT_NODE
 
 SAVED_FIELDS = ("mode", "auth", "username", "certificate", "private_key",
                 "server_certificate", "application_uri", "seconds", "usda_seconds", "output_format")
-ROOT_NODE = "i=85"
 
 
 class Session:
@@ -36,6 +34,7 @@ class Session:
         self.members = {}
         self.catalog = set()
         self.scanning = False
+        self.found = 0
         self.scan_error = ""
         self.skipped = 0
         self._client = None
@@ -96,62 +95,55 @@ class Session:
         self.catalog.clear()
         self.scan_error = ""
         self.skipped = 0
-        self.scanning = client is not None
+        self.scanning = False
+        self.found = 0
         self.revision += 1
-        self._scan = asyncio.create_task(self._discover(client)) if client else None
+        if client:
+            self.scan()
 
-    async def _discover(self, client):
-        """Browse hierarchical children including nested variables and continuation pages."""
-        queue = deque([ROOT_NODE])
-        visited = {ROOT_NODE}
+    def scan(self, start=ROOT_NODE):
+        if self.scanning or not self._client:
+            return
+        self.scanning = True
+        self.scan_error = ""
+        self.found = 0
+        self._scan = asyncio.create_task(self._discover(self._client, start))
+        self.revision += 1
+
+    async def cancel_scan(self):
+        if self._scan and self.scanning:
+            self._scan.cancel()
+            await asyncio.gather(self._scan, return_exceptions=True)
+            self.scanning = False
+            self.revision += 1
+
+    async def _discover(self, client, start):
+        def progress(visited, count):
+            self.found = count
+
         try:
-            while queue:
-                parents = [queue.popleft() for _ in range(min(12, len(queue)))]
-                results = await asyncio.gather(*(client.get_node(p).get_children_descriptions()
-                                                 for p in parents), return_exceptions=True)
-                if self.receiver.client is not client:
-                    return
-                for parent, refs in zip(parents, results):
-                    if isinstance(refs, ua.UaStatusCodeError):
-                        self.skipped += 1
-                        continue
-                    if isinstance(refs, BaseException):
-                        raise refs
-                    folders, keys = [], set()
-                    for ref in refs:
-                        node = ref.NodeId
-                        if getattr(node, "ServerIndex", 0) or getattr(node, "NamespaceUri", None) or ref.NodeClass not in (
-                                ua.NodeClass.Object, ua.NodeClass.Variable):
-                            continue
-                        address = ua.NodeId(node.Identifier, node.NamespaceIndex, node.NodeIdType).to_string()
-                        name = ref.DisplayName.Text or address
-                        if address not in visited:
-                            visited.add(address)
-                            queue.append(address)
-                        if ref.NodeClass == ua.NodeClass.Object:
-                            folders.append((address, name))
-                        else:
-                            local = ua.NodeId(node.Identifier, 0, node.NodeIdType).to_string()
-                            uri = self.receiver.namespaces[node.NamespaceIndex]
-                            key = address_key(uri, local)
-                            keys.add(key)
-                            self.catalog.add(key)
-                            if key not in self.tags:
-                                definition = self.definitions.get(local, {}) if uri == NAMESPACE else {}
-                                tag = dict(identifier=key, node_id=local, namespace_uri=uri,
-                                           metric=name, asset=definition.get("asset", "OPC UA"),
-                                           unit="", data_type="")
-                                self.tags[key] = tag
-                                self.receiver.tags.append(tag)
-                    self.groups[parent] = folders
-                    self.members[parent] = keys
-                self.revision += 1
-                await asyncio.sleep(0)
+            await self.receiver.browse(start, recursive=True, progress=progress, metadata=False)
+        except asyncio.CancelledError:
+            if client is self._client:
+                self.scan_error = tr("조회 중지 · 일부 결과")
+            raise
         except Exception as exc:
             if client is self._client:
                 self.scan_error = str(exc) or type(exc).__name__
         finally:
             if client is self._client:
+                catalog = self.receiver.catalog
+                if catalog and catalog.client is client:
+                    self.groups = catalog.groups.copy()
+                    self.members = catalog.members.copy()
+                    self.catalog = catalog.keys.copy()
+                    self.skipped = len(catalog.failures)
+                    if catalog.truncated:
+                        self.scan_error = tr("경로가 너무 많아 일부만 표시")
+                    self.tags = {t["identifier"]: t for t in self.receiver.tags}
+                    for tag in self.tags.values():
+                        if tag["namespace_uri"] == NAMESPACE and tag["node_id"] in self.definitions:
+                            tag["asset"] = self.definitions[tag["node_id"]]["asset"]
                 self.scanning = False
                 self.revision += 1
 

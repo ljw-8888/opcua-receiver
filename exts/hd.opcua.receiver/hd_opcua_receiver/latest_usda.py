@@ -69,6 +69,12 @@ def make_layer(source, connection, publishing, rows):
                             ("quality", "quality"), ("sourceTimestamp", "source_timestamp"),
                             ("receivedAt", "received_at")):
             attr(prim, name, T.String, row[field])
+        for name, field, default in (("browsePaths", "browse_paths", "[]"),
+                                     ("browseName", "browse_name", ""),
+                                     ("browseNamespaceUri", "browse_uri", ""),
+                                     ("serverDisplayName", "server_display_name", ""),
+                                     ("serverUnit", "server_unit", "")):
+            attr(prim, name, T.String, row.get(field, default))
         if not row["received_at"]:
             state = "Waiting" if row["quality"] == "Missing" else "Unavailable"
         elif not publishing or connection != "Connected" or row["connection"] != "Connected":

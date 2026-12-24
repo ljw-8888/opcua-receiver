@@ -1,0 +1,131 @@
+"""Exchange a reviewed tag selection between desktop and Kit, without connection settings."""
+import json
+import os
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+if __package__:
+    from .latest_excel import literal
+    from .tag_catalog import address_key
+else:
+    from latest_excel import literal
+    from tag_catalog import address_key
+
+
+@contextmanager
+def new_file(path, suffix):
+    path = Path(path)
+    if path.suffix.lower() != suffix:
+        raise ValueError(f"Expected {suffix}")
+    if path.exists():
+        raise FileExistsError(path)
+    with TemporaryDirectory(dir=path.parent) as folder:
+        tmp = Path(folder) / ("tags" + suffix)
+        yield tmp
+        (os.rename if os.name == "nt" else os.link)(tmp, path)
+
+
+def export_catalog(path, endpoint, tags):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "태그 목록"
+    nodes = book.create_sheet("경로 상세")
+    sheet.append(["경로 번호", "서버 경로", "원본 표시명", "BrowseName", "Namespace URI", "NodeId",
+                  "자료형", "서버 단위", "Endpoint"])
+    nodes.append(["경로 번호", "순서", "종류", "원본 표시명", "BrowseName", "BrowseName URI",
+                  "Namespace URI", "NodeId"])
+
+    def append(table, values):
+        row = table.max_row + 1
+        for col, value in enumerate(values, 1):
+            literal(table.cell(row, col), value)
+
+    number = 0
+    for tag in tags:
+        for route in tag.get("paths") or [[]]:
+            number += 1
+            name = " › ".join(n["display_name"] or n["browse_name"] or n["identifier"] for n in route)
+            append(sheet, (number, name, tag.get("server_display_name", ""), tag.get("browse_name", ""),
+                           tag["namespace_uri"], tag["node_id"], tag["data_type"], tag.get("server_unit", ""), endpoint))
+            for index, node in enumerate(route, 1):
+                append(nodes, (number, index, node["kind"], node["display_name"], node["browse_name"],
+                               node["browse_uri"], node["namespace_uri"], node["identifier"]))
+    for table, widths in ((sheet, (14, 58, 26, 26, 38, 36, 14, 14, 48)),
+                          (nodes, (14, 10, 14, 26, 26, 38, 38, 36))):
+        table.freeze_panes = "B2"
+        table.auto_filter.ref = table.dimensions
+        for cell, width in zip(table[1], widths):
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="226044")
+            table.column_dimensions[get_column_letter(cell.column)].width = width
+    with new_file(path, ".xlsx") as temp:
+        book.save(temp)
+
+
+def _routes(tag):
+    return [[[n["namespace_uri"], n["identifier"], n["browse_uri"], n["browse_name"]]
+             for n in route] for route in tag.get("paths", ())]
+
+
+def save_selection(path, endpoint, tags, overrides):
+    rows = []
+    for tag in tags:
+        override = overrides.get(tag["identifier"], {})
+        row = {k: tag.get(k, "") for k in ("namespace_uri", "node_id", "browse_name", "data_type", "server_unit")}
+        row.update(routes=_routes(tag), alias=override.get("metric", ""), unit_override=override.get("unit_override", ""))
+        rows.append(row)
+    with new_file(path, ".json") as temp:
+        temp.write_text(json.dumps(dict(version=1, endpoint=endpoint, tags=rows),
+                                   ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_selection(path, endpoint):
+    path = Path(path)
+    if path.stat().st_size > 32 * 1024 * 1024:
+        raise ValueError("Selection file too large")
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("tags"), list):
+        raise ValueError("Invalid tag list")
+    if data.get("endpoint") != endpoint:
+        raise ValueError("Endpoint mismatch")
+    records = {}
+    for row in data["tags"]:
+        if (not isinstance(row, dict) or not isinstance(row.get("routes"), list)
+                or not all(isinstance(row.get(f), str) for f in ("namespace_uri", "node_id", "alias",
+                            "unit_override", "browse_name", "data_type", "server_unit"))):
+            raise ValueError("Invalid tag")
+        key = address_key(row["namespace_uri"], row["node_id"])
+        if key in records:
+            raise ValueError("Duplicate tag")
+        records[key] = row
+    return records
+
+
+async def check_selection(receiver, records):
+    """Only compare with this session's discovered nodes. Never connect to an imported URL."""
+    client = receiver.client
+    catalog = receiver.catalog
+    available = catalog.keys if catalog else set()
+    await receiver.metadata(records.keys() & available)
+    if client is not receiver.client or not client:
+        raise ValueError("Connection changed")
+    valid, overrides, missing, changed = set(), {}, [], []
+    for key, saved in records.items():
+        if key not in available:
+            missing.append(saved["node_id"])
+            continue
+        tag = catalog.by_key[key]
+        routes = _routes(tag)
+        if (any(route not in routes for route in saved["routes"])
+                or any(saved[f] != tag.get(f, "") for f in ("browse_name", "server_unit", "data_type"))):
+            changed.append(saved["node_id"])
+            continue
+        valid.add(key)
+        if saved["alias"] or saved["unit_override"]:
+            overrides[key] = dict(tag, metric=saved["alias"] or tag["metric"], unit_override=saved["unit_override"])
+    return valid, overrides, missing, changed
