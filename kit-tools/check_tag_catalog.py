@@ -174,6 +174,9 @@ async def exercise(directory, count):
             panel.groups.setCurrentItem(area.child(1))
             assert panel.displayed_keys() == {shared}
             assert "Group B" in panel.items[shared].text(6)
+            panel.search.setText("EQ_001")
+            assert not panel.displayed_keys(), "A path outside the selected branch matched"
+            panel.search.clear()
             panel.all_view.click()
             assert len(panel.displayed_keys()) == count * 4 + 1
             panel.search.setText("eq_002 A001")

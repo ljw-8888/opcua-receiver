@@ -397,8 +397,9 @@ class OpcUaExtension(omni.ext.IExt):
             keys = (catalog.scope(self._group, True) if catalog and self._recursive.as_bool
                     and self._group in catalog.info else s.members.get(self._group, set()))
         query = self._value("search").casefold().strip() if self._tab == 0 else ""
+        parent = s.receiver.catalog.info.get(self._group) if s.receiver.catalog and query else None
         return sorted(k for k in keys if k in s.tags and (not query or matches(
-            s.tags[k], query, s.overrides.get(k, {}).get("metric", ""))))
+            s.tags[k], query, s.overrides.get(k, {}).get("metric", ""), parent)))
 
     def _make_table(self):
         with ui.VStack(spacing=3):

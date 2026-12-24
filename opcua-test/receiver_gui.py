@@ -13,13 +13,14 @@ from PySide6.QtCore import Qt, QSignalBlocker, QStandardPaths
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QComboBox, QFileDialog, QGridLayout,
-    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+    QGroupBox, QHBoxLayout, QSplitter, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
     QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWhatsThis, QWidget,
 )
 
 from connection_diagnostics import ConnectionLog, error_code
 from latest_excel import hysys_definitions, save_latest
 from saved_preview import SavedPreview
+from table_layout import TableLayout
 from telemetry import (LEGACY_PREFIX, NAMESPACE, Receiver, SECURITY_MODES, address_key, interval,
                        validate_endpoint)
 from latest_usda import UsdaOutput, next_save, received_count
@@ -36,7 +37,7 @@ CONFIG = DATA_DIR / "receiver-settings.json"
 SAVED_FIELDS = ("mode", "auth", "username", "certificate", "private_key",
                 "server_certificate", "application_uri", "seconds", "usda_seconds", "format")
 EXCEL = "Excel (.xlsx)"
-USDA = "USD (.usda)"
+USDA = "USDA (.usda)"
 
 
 def migrate_settings(target, previous):
@@ -78,6 +79,7 @@ def configure_display(app):
         QLineEdit { placeholder-text-color: #76817c; }
         QTreeWidget { alternate-background-color: #f2f6f3; selection-background-color: #cee8d8; selection-color: #142b20; }
         QTreeWidget::item { padding: 3px; }
+        QSplitter::handle:hover { background: #b5c8bf; }
         QHeaderView::section { background: #e6efe9; padding: 5px; border: 0; border-right: 1px solid #cad8ce; }
         QPushButton { background: white; border: 1px solid #92ab9b; padding: 5px 12px; border-radius: 4px; }
         QPushButton:focus, QLineEdit:focus { border: 2px solid #397d60; }
@@ -200,8 +202,8 @@ class Panel(QWidget):
         self.registered_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.registered_tree.setAlternatingRowColors(True)
         tags.setRowStretch(3, 1)
-        for col, width in enumerate((195, 270, 240)):
-            self.registered_tree.setColumnWidth(col, width)
+        self.registration_layout = TableLayout(self.registered_tree, "receiver")
+        self.registration_layout.configure("registered", (198, 260, 242, 92), (3, 3, 3, 1))
         tags.addWidget(self.registered_tree, 3, 0, 1, 4)
         tags.addWidget(self.button("등록 삭제", self.delete_registered), 3, 4, Qt.AlignmentFlag.AlignTop)
         self.selected_box = QGroupBox("수신할 태그 목록 (0)")
@@ -221,15 +223,15 @@ class Panel(QWidget):
         connect.setRowStretch(2, 1)
         line = QHBoxLayout()
         receive.addLayout(line)
-        self.scan_button = QPushButton("하위까지 조회")
+        self.scan_button = QPushButton("하위 태그 조회")
         self.scan_button.setToolTip("선택한 항목 아래의 모든 태그를 찾습니다. 서버 전체를 보려면 Objects를 선택하세요.")
         self.scan_button.clicked.connect(self.scan_branch)
         line.addWidget(self.scan_button)
         line.addSpacing(10)
-        line.addWidget(QLabel("수신 태그 검색"))
+        line.addWidget(QLabel("태그 검색"))
         self.search = QLineEdit()
         self.search.setPlaceholderText("경로, 이름, NodeId 검색")
-        self.search.setAccessibleName("수신 태그 검색")
+        self.search.setAccessibleName("태그 검색")
         self.search.setToolTip("현재 목록에서 경로, 이름, BrowseName, Namespace URI, NodeId를 검색합니다. 공백으로 여러 단어를 구분합니다.")
         self.search.setClearButtonEnabled(True)
         self.search.setMaximumWidth(310)
@@ -246,7 +248,7 @@ class Panel(QWidget):
         empty = QVBoxLayout(self.tree.viewport())
         empty.addStretch()
         empty.addWidget(self.group_hint)
-        self.scan_empty = QPushButton("하위 설비 태그 조회")
+        self.scan_empty = QPushButton("하위 태그 조회")
         self.scan_empty.clicked.connect(self.scan_branch)
         empty.addWidget(self.scan_empty, 0, Qt.AlignmentFlag.AlignHCenter)
         empty.addStretch()
@@ -254,7 +256,7 @@ class Panel(QWidget):
         self.group_hint.hide()
         line.addWidget(self.button("전체 선택", self.select_visible))
         line.addWidget(self.button("전체 선택 해제", self.deselect_visible))
-        self.actions = QPushButton("목록 관리")
+        self.actions = QPushButton("태그 목록 관리")
         menu = QMenu(self.actions)
         self.export_action = menu.addAction("원본 태그 목록을 Excel로 내보내기…")
         self.save_action = menu.addAction("수신할 태그 목록 저장…")
@@ -264,20 +266,14 @@ class Panel(QWidget):
         self.actions.setMenu(menu)
         line.addWidget(self.actions)
         self.tree.setColumnCount(7)
-        self.tree.setHeaderLabels(["항목", "NodeId", "마지막 수신값", "단위", "품질", "수신 시각 (UTC)", "서버 경로"])
-        self.tree.header().setStretchLastSection(False)
-        self.tree.header().moveSection(6, 1)
+        self.tree.setHeaderLabels(["태그", "NodeId", "수신값", "단위", "품질", "수신 시각 (UTC)", "서버 경로"])
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.itemChanged.connect(self.check_tag)
-        for i, width in enumerate((116, 120, 118, 64, 76, 132, 210)):
-            self.tree.setColumnWidth(i, width)
-        self.tree.header().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.tree.header().setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         self.tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.browser_layout = QHBoxLayout()
+        self.browser_split = QSplitter(Qt.Orientation.Horizontal)
         self.groups = QTreeWidget()
         self.groups.setHeaderLabel("서버 항목")
         self.groups.setMinimumWidth(190)
@@ -285,7 +281,9 @@ class Panel(QWidget):
         self.groups.setIndentation(16)
         self.groups.currentItemChanged.connect(self.request_page)
         self.groups.itemExpanded.connect(self.expand_cached)
-        sidebar = QVBoxLayout()
+        side = QWidget()
+        sidebar = QVBoxLayout(side)
+        sidebar.setContentsMargins(0, 0, 0, 0)
         self.chosen_view = QPushButton("수신할 태그 목록 (0)")
         self.chosen_view.setObjectName("chosenView")
         self.chosen_view.setCheckable(True)
@@ -298,9 +296,12 @@ class Panel(QWidget):
         sidebar.addWidget(self.chosen_view)
         sidebar.addWidget(self.all_view)
         sidebar.addWidget(self.groups, 1)
-        self.browser_layout.addLayout(sidebar, 1)
-        self.browser_layout.addWidget(self.tree, 4)
-        receive.addLayout(self.browser_layout, 1)
+        self.browser_split.addWidget(side)
+        self.browser_split.addWidget(self.tree)
+        receive.addWidget(self.browser_split, 1)
+        self.columns = TableLayout(self.tree, "receiver", self.browser_split)
+        self.columns.configure("tags", (250, 160, 107, 87, 78, 130, 169),
+                               (4, 3, 1, 1, 1, 1, 3), (0, 6, 2, 3, 4, 5, 1))
         group = QGroupBox("수신값 저장")
         receive.addWidget(group)
         file_box = QVBoxLayout(group)
@@ -323,7 +324,7 @@ class Panel(QWidget):
         file_help.setText("?")
         file_help.setAccessibleName("결과 파일 도움말")
         file_help.setToolTip("결과 파일 도움말")
-        file_help.setWhatsThis("Excel은 기존 통합문서의 결과 시트를 갱신합니다. USD는 새 파일 또는 이 서버의 수신 데이터 파일을 선택하세요.")
+        file_help.setWhatsThis("Excel은 기존 통합문서의 결과 시트를 갱신합니다. Translator에서 매핑할 때는 USDA를 선택하세요. 새 파일이나 같은 서버의 수신 파일을 사용할 수 있습니다.")
         file_help.clicked.connect(lambda: QWhatsThis.showText(
             file_help.mapToGlobal(file_help.rect().bottomLeft()), file_help.whatsThis(), file_help))
         file_actions.addWidget(file_help)
@@ -357,6 +358,8 @@ class Panel(QWidget):
         if CONFIG.exists():
             try:
                 saved = self.persist()
+                if saved.get("format") == "USD (.usda)":
+                    saved["format"] = USDA
                 for key in SAVED_FIELDS:
                     if key in saved:
                         self.set_field(key, saved[key])
@@ -380,8 +383,9 @@ class Panel(QWidget):
         self.tree.clearSelection()
         if index == 2:
             self.selected_layout.addWidget(self.tree, 0, 0)
-        else:
-            self.browser_layout.addWidget(self.tree, 4)
+        elif self.tree.parentWidget() is not self.browser_split:
+            self.browser_split.addWidget(self.tree)
+            self.columns.restore_sidebar()
         self.tree.show()
         self.sync_tree()
 
@@ -466,7 +470,9 @@ class Panel(QWidget):
         count = len(catalog.keys) if catalog else 0
         self.all_view.setText(f"조회한 태그 ({count:,})")
         scope = "검색 결과" if self.search.text().strip() else "표시"
-        self.scope.setText(f"{scope} {len(displayed):,}개 · 수신 대상 총 {len(self.chosen):,}개" if connected else "")
+        self.scope.setText(f"조회 {count:,}  ·  {scope} {len(displayed):,}  ·  선택 {len(self.chosen):,}" if connected else "")
+        self.controls["select_visible"].setToolTip(f"현재 보이는 태그 {len(displayed):,}개를 선택합니다.")
+        self.controls["deselect_visible"].setToolTip("현재 보이는 태그만 선택 해제합니다.")
         self.controls["start"].setText("저장 재개" if receiving and not saving else
                                        f"{len(self.chosen):,}개 수신·저장 시작" if self.chosen else "수신·저장 시작")
         self.fold.setVisible(receiving or saving)
@@ -476,10 +482,10 @@ class Panel(QWidget):
         self.chosen_view.setEnabled(connected and not self.busy)
         self.all_view.setEnabled(connected and not self.busy and bool(count))
         self.scan_button.setEnabled(connected and (self.recursive or (not self.busy and self.groups.currentItem() is not None)))
-        self.scan_button.setText("조회 중지" if self.recursive else "하위까지 조회")
+        self.scan_button.setText("조회 중지" if self.recursive else "하위 태그 조회")
         self.actions.setEnabled(connected and not self.busy)
-        self.export_action.setText(f"원본 태그 목록 {len(displayed):,}개를 Excel로 내보내기…")
-        self.save_action.setText(f"수신할 태그 목록 {len(self.chosen):,}개 저장…")
+        self.export_action.setText(f"표시된 원본 태그 {len(displayed):,}개 내보내기 (Excel)…")
+        self.save_action.setText(f"수신할 태그 목록 {len(self.chosen):,}개 저장 (JSON)…")
         self.export_action.setEnabled(bool(displayed))
         self.save_action.setEnabled(bool(self.chosen))
         self.load_action.setEnabled(editable)
@@ -529,6 +535,8 @@ class Panel(QWidget):
         self.registered_tree.clear()
         for key, tag in self.registrations.get(self.receiver.url, {}).items():
             item = QTreeWidgetItem(self.registered_tree, [tag["metric"], tag["node_id"], tag["namespace_uri"], tag["unit"]])
+            for col in range(4):
+                item.setToolTip(col, item.text(col))
             item.setData(0, Qt.ItemDataRole.UserRole, key)
             if key == focus_key:
                 self.registered_tree.setCurrentItem(item)
@@ -678,9 +686,9 @@ class Panel(QWidget):
         elif self.search.text().strip() and not self.displayed_keys():
             hint = "검색 결과가 없습니다. 검색어 또는 왼쪽의 조회 범위를 확인하세요."
         elif self.chosen_view.isChecked():
-            hint = "왼쪽에서 서버 항목을 고른 뒤 받을 태그를 체크하세요."
+            hint = "선택한 태그가 없습니다."
         elif group and group.childCount():
-            hint = "바로 아래에 태그가 없습니다. 하위 설비를 선택하거나 한 번에 조회하세요."
+            hint = "하위 항목에서 태그를 조회할 수 있습니다."
         else:
             hint = "표시할 태그가 없습니다."
         self.group_hint.setText(hint)
@@ -706,7 +714,7 @@ class Panel(QWidget):
                     self.items[key].setHidden(True)
                 continue
             label = self.manual_selection.get(key, tag)
-            if query and not matches(tag, query, label["metric"]):
+            if query and not matches(tag, query, label["metric"], parent):
                 if key in self.items:
                     self.items[key].setHidden(True)
                 continue
@@ -735,6 +743,9 @@ class Panel(QWidget):
             if bool(item.flags() & flag) != checkable:
                 item.setFlags(item.flags() | flag if checkable else item.flags() & ~flag)
             item.setToolTip(1, tag["namespace_uri"] + "\n" + tag["node_id"])
+            item.setToolTip(2, str(value) if shown else "")
+            item.setToolTip(3, (f"직접 입력한 단위  {unit}" if requested and not source else unit) or "단위 미제공")
+            item.setToolTip(4, values[4])
             item.setToolTip(5, stamp)
             item.setCheckState(0, Qt.CheckState.Checked if key in self.chosen else Qt.CheckState.Unchecked)
             for col, text in enumerate(values):
@@ -993,7 +1004,7 @@ class Panel(QWidget):
                 self.note.setText(summary)
             apply.clicked.connect(accept)
         else:
-            box.setInformativeText("추가할 태그가 없습니다. Objects에서 ‘하위까지 조회’ 후 다시 확인하세요.")
+            box.setInformativeText("추가할 태그가 없습니다. Objects에서 ‘하위 태그 조회’ 후 다시 확인하세요.")
         box.open()
 
     async def add(self):
@@ -1058,7 +1069,7 @@ class Panel(QWidget):
     def pick_file(self):
         excel = self.get("format") == EXCEL
         path, _ = QFileDialog.getSaveFileName(self, "새 파일 이름 입력 또는 기존 파일 선택",
-                                              self.get(self.file_key), "Excel (*.xlsx)" if excel else "USD (*.usda)",
+                                              self.get(self.file_key), "Excel (*.xlsx)" if excel else "USDA (*.usda)",
                                               options=QFileDialog.Option.DontConfirmOverwrite)
         if path:
             self.set_field(self.file_key, path if Path(path).suffix else path + (".xlsx" if excel else ".usda"))

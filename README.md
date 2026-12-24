@@ -115,11 +115,14 @@ Kit을 다시 열 때도 두 확장을 사용하려면 각각 **Autoload**를 �
 
 ### Translator에서 측정값 확인
 
-태그가 설비별 코드로 들어오면 [Windows용 Translator](translator/README.md)에서 수신기의 USDA를 열고 대상·측정 항목·단위를 지정한다. Excel 양식으로 여러 행을 한꺼번에 입력할 수 있다. **설정 저장**으로 만든 JSON은 Kit의 **Load JSON...**에서 불러온다.
+같은 Kit 앱에서 **Window → Live USDA Translator → Open USDA...**로 수신기가 쓰고 있는 파일을 연다. 처음에는 모든 태그가 미매핑 상태다.
 
-같은 Kit 앱에서 **Window → Live USDA Translator**를 연다. `Open USDA...` 버튼으로 수신기가 쓰고 있는 파일을 고르면 뷰포트 배지에 `USDA: Live`와 측정값이 표시된다. **Badge tags**에서 표시할 태그를 바꿀 수 있다. `No tag`가 뜨면 선택한 태그가 수신기의 저장 목록에 있는지 확인한다.
+- **시험 서버**에서는 **Test tags**를 누른다. 시험용 Stream과 Equipment 태그에만 규칙을 적용한다.
+- **설비별 코드**는 [Windows용 Translator](translator/README.md)에서 같은 USDA를 열고 변환 대상·측정 항목·출력 단위를 지정한다. **매핑 저장**으로 만든 JSON을 Kit의 **Load JSON...**에서 불러온다.
 
-시험 서버에 접속할 수 없을 때는 [예제 USDA](exts/hd.usda.translator/docs/examples/telemetry.usda)로 파일 읽기를 확인할 수 있다. 수신 종료 시점에 저장한 파일이므로 배지는 `Stopped`를 표시한다. **View source**에서 Stream 1의 저장된 압력 `4.575 barG`를 확인할 수 있다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) · [현장 태그에 맞게 파서 수정하기](exts/hd.usda.translator/docs/updating-the-parser.md)
+**Badge tags**에서 표시할 항목을 고른다. `No tag`가 뜨면 수신 목록과 적용한 매핑을 확인한다.
+
+서버 없이 시험할 때는 [예제 USDA](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Test tags**를 누른다. 수신 종료 시점에 저장한 파일이므로 배지는 `Stopped`를 표시한다. **View source**에서 Stream 1의 저장된 압력 `4.575 barG`를 확인할 수 있다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) · [현장 태그에 맞게 파서 수정하기](exts/hd.usda.translator/docs/updating-the-parser.md)
 
 ### 시각화 확장에서 전체 측정값 받기
 

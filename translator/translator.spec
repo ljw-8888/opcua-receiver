@@ -15,7 +15,7 @@ if sys.platform == "win32":
     )))
 assets = [(str(root.parent / "opcua-test" / "fonts"), "fonts"),
           (str(extension / "data" / "tags.json"), "data"),
-          (str(root / "example.usda"), "."), (icon, ".")]
+          (icon, ".")]
 assets += collect_data_files("pxr", includes=["pluginfo/plugInfo.json", "pluginfo/ar/**/*", "pluginfo/sdf/**/*"])
 assets += copy_metadata("usd-core")
 bindings = ["pxr." + n + "._" + n.lower() for n in ("Ar", "Gf", "Plug", "Sdf", "Tf", "Trace", "Ts", "Vt", "Work")]
@@ -24,7 +24,7 @@ if sys.platform == "win32":
     libs = [(str(pxr / name), "pxr") for name in ("usd_ms.dll", "tbb.dll")]
 else:
     libs = [(str(p), "usd_core.libs") for p in (pxr.parent / "usd_core.libs").glob("*.so*")]
-a = Analysis([str(root / "gui.py")], datas=assets, binaries=libs, pathex=[str(root), str(extension)],
+a = Analysis([str(root / "gui.py")], datas=assets, binaries=libs, pathex=[str(root), str(extension), str(root.parent / "opcua-test")],
              hiddenimports=bindings, excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick"])
 exe = EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [], name="USDA-Translator",
           icon=icon if sys.platform == "win32" else None, console=False, upx=False)

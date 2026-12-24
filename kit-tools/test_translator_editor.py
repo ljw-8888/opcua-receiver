@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 import gui
 from hd_usda_translator.mapping import load_rules, make_rule, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
-from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
+from hd_usda_translator.measurements import TEST_NAMESPACE, _publish, get_latest_measurements, translate
 from workbook import TemplateErrors, export_results, read_template, template
 
 app = QApplication.instance() or QApplication([])
@@ -78,7 +78,7 @@ class EditorTests(unittest.TestCase):
         m, = translate(snapshot, "Live", {key: reviewed})
         self.assertEqual((m.value, m.unit), (725, "kPa"))
 
-    def test_excel_does_not_block_unrelated_rows_when_defaults_collide(self):
+    def test_excel_ignores_unmapped_codes_and_rejects_actual_duplicates(self):
         tags = {self.key: self.sample}
         for uri in ("urn:simulation", "urn:field"):
             tags[self.data.source, uri, "s=Stream/1/Pressure"] = replace(self.sample, paths=())
@@ -95,10 +95,66 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(editor.rules, {self.key: rule})
         for part in (self.sample.path_text, *self.key[1:], "Tank A / Level"):
             self.assertIn(part, ask.call_args.args[-1])
+        editor.check_import(self.rules, self.rules)
+        self.assertEqual(sum(bool(r.target) for r in editor.rows.values()), 1)
+        second = next(k for k in tags if k != self.key)
+        collision = self.rules | {second: make_rule(tags[second], "Stream 1", "Pressure")}
         with self.assertRaises(ValueError):
-            editor.check_import(self.rules, self.rules)
+            editor.check_import(self.rules, collision)
         editor.dirty = False
         editor.close()
+
+    def test_first_open_trial_rule_clear_and_kit_handoff(self):
+        key = self.data.source, TEST_NAMESPACE, "s=Stream/1/LiquidFraction"
+        other = self.data.source, "urn:plant", key[2]
+        sample = replace(self.sample, unit="fraction", server_unit="fraction", value=0.125, state="Current")
+        snap = replace(self.data, tags={key: sample, other: sample}, connection="Connected", publishing=True,
+                       published_at=datetime.now(timezone.utc))
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.refresh(snap)
+        w.table.setCurrentItem(w.items[key])
+        self.assertTrue(all(not f.text() for f in w.inputs))
+        self.assertFalse(w.apply_button.isEnabled())
+        self.assertTrue(all(m.status == "Unmapped" and m.value is None for m in w.rows.values()))
+        with patch.object(w, "ask", return_value=True):
+            w.trial_button.click()
+        self.assertEqual(list(w.rules), [key])
+        self.assertEqual((w.items[key].text(3), w.items[key].text(8)), ("0.125", "fraction"))
+        self.assertEqual((w.rows[key].value, w.rows[key].unit), (12.5, "%"))
+        self.assertEqual(w.rows[other].status, "Unmapped")
+        path = self.path / "applied.json"
+        save_rules(path, snap.source, w.rules)
+        _publish(snap, "Live", load_rules(path, snap.source))
+        self.assertEqual(get_latest_measurements(), tuple(w.rows.values()))
+        w.clear_button.click()
+        self.assertFalse(w.rules)
+        _publish(snap, "Live", w.rules)
+        self.assertTrue(all(m.status == "Unmapped" and m.value is None for m in get_latest_measurements()))
+        self.assertTrue(all(not f.text() for f in w.inputs))
+        w.dirty = False
+        w.close()
+
+    def test_matching_path_in_form_and_table_even_during_live_update(self):
+        route, = self.sample.paths
+        branch = replace(route[-2], identifier="i=9999", display_name="West")
+        tag = replace(self.sample, paths=(route, (*route[:-2], branch, route[-1])))
+        snap = replace(self.data, tags={self.key: tag})
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.refresh(snap)
+        w.table.setCurrentItem(w.items[self.key])
+        w.search.setText("West")
+        self.assertIn("West", w.items[self.key].text(0))
+        self.assertIn("West", w.detail.text())
+        w.inputs[0].setText("Test")
+        w.mark_edited()
+        w.refresh(replace(snap, tags={self.key: replace(tag, value=0.0)}))
+        self.assertEqual(w.inputs[0].text(), "Test")
+        self.assertIn("West", w.detail.text())
+        self.assertTrue(w.reading.text().startswith("0 "))
+        w.cancel_draft()
+        w.close()
 
     def test_extra_routes_and_real_metadata_changes(self):
         sample = replace(self.sample, state="Current")

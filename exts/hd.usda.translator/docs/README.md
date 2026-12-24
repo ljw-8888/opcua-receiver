@@ -4,17 +4,17 @@ OPC UA 수신기의 USDA를 읽어 태그별 대상·항목·값·단위를 제�
 
 ## 실행
 
-설비별 코드에 대상과 측정 항목을 지정하려면 [Windows용 Translator 매핑 가이드](../../../translator/README.md)를 참고한다. Kit에서 **Open USDA...**로 수신 파일을 열고 **Load JSON...**으로 같은 서버의 매핑 설정을 선택한다. **Clear**로 기본 해석을 복원한다. 파일을 바꾸면 설정을 다시 불러온다.
+설비별 코드에 대상과 측정 항목을 지정하려면 [Windows용 Translator 매핑 가이드](../../../translator/README.md)를 참고한다. Kit에서 **Open USDA...**로 수신 파일을 열고 **Load JSON...**으로 같은 서버의 매핑 설정을 선택한다. **Clear**를 누르면 모든 매핑을 해제한다. 파일을 바꾸면 설정을 다시 불러온다.
 
-기본 규칙과 매핑 설정으로 해석할 수 없는 코드는 설정을 불러오기 전에도 `Unmapped`로 표시한다. 기존 경로가 빠지거나 자료형·단위가 달라지면 `Mapping changed`, 서버 단위와 수신기 단위가 다르면 `Check unit`, 매핑한 대상과 항목이 겹치면 `Duplicate`다. 이때 변환값은 `None`이다. 같은 태그에 경로만 추가된 경우 기존 매핑을 유지한다. `Absent`는 현재 파일에 없는 설정 항목 수다.
+매핑을 지정하지 않은 태그는 `Unmapped`로 표시한다. 기존 경로가 빠지거나 자료형·단위가 달라지면 `Mapping changed`, 서버 단위와 수신기 단위가 다르면 `Check unit`, 매핑한 대상과 항목이 겹치면 `Duplicate`다. 이때 변환값은 `None`이다. 같은 태그에 경로만 추가된 경우 기존 매핑을 유지한다. `Absent`는 현재 파일에 없는 설정 항목 수다.
 
 1. 수신기와 같은 Kit 앱에서 **Live USDA Translator**를 켠다. 처음 설치한다면 두 확장이 들어 있는 저장소를 받아 [Kit 확장 등록 순서](../../../README.md#omniverse-kit에서-시작하기)를 따른다.
-2. **Window → Live USDA Translator**를 열고 `Open USDA...` 버튼으로 수신기가 로컬 디스크에 저장 중인 USDA를 고른다. 빈 씬에서도 뷰포트가 열려 있으면 배지가 뜬다. 기본 항목은 Stream 1의 압력, 온도, 유속, 액체·기체 분율이다.
+2. **Window → Live USDA Translator**를 열고 `Open USDA...` 버튼으로 수신기가 로컬 디스크에 저장 중인 USDA를 고른다. **Load JSON...**으로 매핑을 불러온다. 시험용 USDA는 **Test tags**로 일괄 매핑할 수도 있다. 기본 항목은 Stream 1의 압력, 온도, 유속, 액체·기체 분율이다.
 3. **Badge tags**에서 바꿀 줄을 누른다. **Find tag**에 `Stream 1 Pressure`처럼 대상과 항목을 입력해 고른다. 서버 표시명, 식별자, Namespace URI로도 검색할 수 있다. **Reset defaults**를 누르면 기본 다섯 항목으로 돌아간다.
 
 ![Stream 2의 압력, Stream 6의 온도, Stream 1의 유속과 분율](stream-badges.png)
 
-분율은 각 태그에서 읽어 백분율로 표시한다. 예를 들어 액체 분율 `0.0667 fraction`은 `6.67 %`다. 마우스를 줄에 올리면 태그의 식별자와 Namespace URI를 확인할 수 있다.
+분율은 출력 단위로 %를 지정할 때 백분율로 표시한다. 예를 들어 액체 분율 `0.0667 fraction`은 `6.67 %`다. 마우스를 줄에 올리면 태그의 식별자와 Namespace URI를 확인할 수 있다.
 
 **Stop**은 파일 감시와 배지 표시를 중지한다. 경로를 직접 입력하거나 중지 후 다시 읽을 때는 **Show badge**를 누른다. 창을 닫았으면 **Window → Live USDA Translator**로 다시 연다.
 

@@ -6,7 +6,7 @@ Translator가 수신기의 USDA를 읽어 전체 태그를 변환해 둔다. 같
 
 ## 오버레이로 확인하기
 
-1. **Window → Live USDA Translator**를 열고 `Open USDA...` 버튼으로 수신기가 갱신하는 파일을 고른다. 뷰포트에 다섯 줄짜리 배지가 뜬다.
+1. **Window → Live USDA Translator**를 열고 `Open USDA...` 버튼으로 수신기가 갱신하는 파일을 고른다. 시험 서버의 경우 **Test tags**를 누른다. 직접 매핑한 경우 **Load JSON...**에서 매핑 파일을 선택한다.
 2. **Badge tags**에서 첫 줄을 누르고 압력 태그를 고른다. 시험 서버의 `s=Stream/1/Pressure`가 `4.575 barG`이면 첫 줄에 **Stream 1 Pressure: 4.575 barG**가 뜬다.
 3. 다른 줄에 온도를 고르면 두 값을 함께 볼 수 있다. 배지에서 어떤 줄을 바꿔도 시각화 확장이 받는 목록에는 파일의 모든 태그가 들어 있다.
 
@@ -17,12 +17,12 @@ Translator가 수신기의 USDA를 읽어 전체 태그를 변환해 둔다. 같
 ## 다른 Kit 확장에서 사용
 
 1. 수신기와 Translator를 켜 둔 Kit 앱에 그래픽팀의 시각화 확장을 추가한다. 시각화 확장의 `extension.toml`에 아래 의존성을 넣는다.
-2. Translator에서 수신기가 갱신하는 USDA를 열고, 배지에 값이 표시되는지 확인한다.
+2. Translator에서 수신기가 갱신하는 USDA를 연다. **Load JSON...** 또는 **Test tags**로 매핑을 적용하고 배지에서 값을 확인한다.
 3. 시각화 확장의 갱신 루프에서 `get_latest_measurements()`를 한 번 호출한다.
 
 ```toml
 [dependencies]
-"hd.usda.translator" = { version = "0.2.0" }
+"hd.usda.translator" = { version = "0.4.0" }
 ```
 
 다음은 그래픽팀 화면에 이미 만들어 둔 설비별 라벨을 갱신하는 예다. `labels`에는 `("Stream 1", "Pressure")`처럼 대상과 항목을 키로, 해당 위치의 라벨을 값으로 넣는다.
@@ -58,7 +58,7 @@ async def update_labels(labels, key_for=lambda m: (m.target, m.quantity)):
 |---|---|
 | 정상 수신 | 읽기 전용 튜플에 태그마다 `Measurement` 한 건이 들어 있다. 숫자 `0`도 유효한 값이다. |
 | 다음 갱신 전 | 같은 한 회분을 다시 받는다. 반환 순서에 의존하지 말고 대상과 항목으로 매칭한다. |
-| 수신 도중 서버 단위 변경 | 기존 매핑과 달라지면 `Mapping changed`, 자동 해석 중 단위가 바뀌면 `Check unit`이 된다. 두 경우 모두 값은 `None`이다. |
+| 수신 도중 서버 단위 변경 | 기존 매핑과 달라지면 `Mapping changed`, 미매핑 태그의 단위가 바뀌면 `Check unit`이 된다. 두 경우 모두 값은 `None`이다. |
 | 수신기가 저장 종료 / 연결 끊김 / 품질 이상 | 해당 행의 `value`는 `None`이며 `status`로 이유를 확인한다. 파일의 발행 시각이 제한 시간을 넘으면 `No update`다. |
 | 파일 선택 전 / 경로 변경 직후 / 읽기 실패 / Translator에서 **Stop** | 빈 튜플 `()`을 받는다. 이전 값을 화면에서 현재값으로 유지하지 않는다. |
 

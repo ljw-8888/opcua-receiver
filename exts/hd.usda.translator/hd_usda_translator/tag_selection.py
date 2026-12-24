@@ -68,6 +68,8 @@ class BadgeTags:
     def _refresh_options(self):
         options = []
         for (target, quantity), group in self._by_field.items():
+            if not target:
+                continue
             for m in group:
                 sample = self._snapshot.tags[self._snapshot.source, m.namespace_uri, m.identifier]
                 options.append((target, quantity, m.namespace_uri, m.identifier, sample.display_name, len(group) > 1))

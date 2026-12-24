@@ -17,11 +17,13 @@ def identity(info):
     return info["namespace_uri"], info["identifier"]
 
 
-def matches(tag, query, alias=""):
+def matches(tag, query, alias="", parent=None):
     common = " ".join((alias, tag["metric"], tag["node_id"], tag["namespace_uri"],
                        tag.get("browse_name", ""))).casefold()
     words = [word for word in query.casefold().split() if word not in common]
-    return not words or any(all(word in text for word in words) for text in tag.get("search_paths", []))
+    return not words or any(
+        (parent is None or parent in path[:-1]) and all(word in text for word in words)
+        for path, text in zip(tag.get("paths", ()), tag.get("search_paths", ())))
 
 
 def path_label(tag, parent=None, query=""):

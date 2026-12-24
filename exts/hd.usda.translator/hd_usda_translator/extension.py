@@ -12,7 +12,7 @@ from omni.kit.window.filepicker import FilePickerDialog
 
 from . import get_latest_measurements
 from .badges import group_measurements
-from .measurements import TAG_DEFAULTS, _publish
+from .measurements import TAG_DEFAULTS, TEST_NAMESPACE, _publish, trial_rules
 from .mapping import load_rules
 from .overlay import ScreenBadge
 from .source_view import SourceWindow
@@ -26,7 +26,8 @@ class TranslatorExtension(omni.ext.IExt):
     def on_startup(self, ext_id):
         self._task = self._picker = self._viewport = self._frame = None
         self._file = self._source_window = self._badge = None
-        self._rules = self._map_picker = None
+        self._rules = {}
+        self._map_picker = None
         self._window = ui.Window(TITLE, width=660, height=378)
         self._path = ui.SimpleStringModel("")
         self._timeout = ui.SimpleIntModel(10)
@@ -39,7 +40,10 @@ class TranslatorExtension(omni.ext.IExt):
                                                 clicked_fn=self._show_source)
             with ui.HStack(height=28, spacing=6):
                 ui.Label("Tag mapping", width=115)
-                self._mapping_label = ui.Label("Default parser", elided_text=True)
+                self._mapping_label = ui.Label("No mapping", elided_text=True)
+                self._trial_button = ui.Button("Test tags", width=84, enabled=False,
+                                               tooltip="Map unmapped tags from the test server.",
+                                               clicked_fn=self._use_test_tags)
                 self._map_button = ui.Button("Load JSON...", width=100, enabled=False, clicked_fn=self._pick_map)
                 ui.Button("Clear", width=95, clicked_fn=self._clear_map)
             with ui.HStack(height=26, spacing=6):
@@ -64,10 +68,20 @@ class TranslatorExtension(omni.ext.IExt):
         self._clear_map()
 
     def _clear_map(self):
-        self._rules = None
-        self._mapping_label.text = "Default parser"
+        self._rules = {}
+        self._mapping_label.text = "No mapping"
         self._mapping_label.tooltip = ""
         self._refresh_map()
+
+    def _use_test_tags(self):
+        if self._file and self._file.snapshot:
+            additions = trial_rules(self._file.snapshot, self._rules)
+            if additions:
+                self._rules = self._rules | additions
+                self._mapping_label.text = f"Test tags added ({len(self._rules)} total)"
+                self._refresh_map()
+            else:
+                self._status.text = "No new test tags to map."
 
     def _refresh_map(self):
         _publish(None)
@@ -137,6 +151,7 @@ class TranslatorExtension(omni.ext.IExt):
         self._close_source()
         self._file = file
         self._source_button.enabled = False
+        self._trial_button.enabled = False
         self._map_button.enabled = False
         self._tags.update_snapshot(None)
         self._task = asyncio.ensure_future(self._watch(file, self._timeout.as_int, notice))
@@ -204,6 +219,8 @@ class TranslatorExtension(omni.ext.IExt):
         self._tags.update_snapshot(snapshot, by_field)
         self._source_button.enabled = snapshot is not None
         self._map_button.enabled = snapshot is not None
+        self._trial_button.enabled = bool(snapshot and any(
+            key[1] == TEST_NAMESPACE and key not in self._rules for key in snapshot.tags))
         window = get_active_viewport_window()
         if not window:
             self._detach()
@@ -216,7 +233,10 @@ class TranslatorExtension(omni.ext.IExt):
             issues = sum(m.status in ("Unmapped", "Mapping changed", "Duplicate", "Check unit", "Out of range")
                          for m in get_latest_measurements())
             missing = len((self._rules or {}).keys() - snapshot.tags.keys())
-            self._status.text += f"  ·  Review {issues}  ·  Absent {missing}"
+            if not self._rules:
+                self._status.text += "  ·  Load JSON to map tags."
+            else:
+                self._status.text += f"  ·  Review {issues}  ·  Absent {missing}"
 
     def _detach(self):
         if self._frame:
@@ -233,6 +253,7 @@ class TranslatorExtension(omni.ext.IExt):
         self._source_button.enabled = False
         self._file = None
         self._map_button.enabled = False
+        self._trial_button.enabled = False
         self._tags.update_snapshot(None)
         self._status.text = "Stopped"
 
