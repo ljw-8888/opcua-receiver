@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSignalBlocker
+from PySide6.QtCore import Qt, QTimer, QSignalBlocker, QFileSystemWatcher
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
@@ -19,7 +19,7 @@ if not getattr(sys, "frozen", False):
 from hd_usda_translator.mapping import load_rules, make_rule, save_rules, signature, validate
 from hd_usda_translator.measurements import translate
 from hd_usda_translator.telemetry import SnapshotFile, publication_status
-from workbook import export_results, read_template, template
+from workbook import TemplateErrors, export_results, read_template, template
 
 
 LIVE = {"Stopped": "수신 종료", "Live": "수신 중", "No update": "갱신 지연",
@@ -28,6 +28,19 @@ LIVE = {"Stopped": "수신 종료", "Live": "수신 중", "No update": "갱신 �
         "Unmapped": "미매핑", "Mapping changed": "원본 변경", "Duplicate": "중복",
         "Check unit": "단위 확인", "Out of range": "범위 초과", "Saved": "저장값"}
 ISSUES = {"Mapping changed", "Duplicate", "Check unit", "Out of range"}
+RECEIVE_FILTERS = ("품질 불량", "이전 값", "수신 대기", "수신 이상")
+
+
+def receive_issue(sample, status):
+    if sample.state == "Waiting" or status == "Waiting":
+        return "수신 대기"
+    if sample.quality and not sample.quality.startswith("Good") and sample.quality != "UnitMismatch":
+        return "품질 불량"
+    if sample.state == "Stale" or status == "Stale":
+        return "이전 값"
+    if sample.state != "Current" or status not in ("Live", "Unmapped", *ISSUES):
+        return "수신 이상"
+    return ""
 ROLE = Qt.ItemDataRole.UserRole
 STYLE = """
 QWidget { color: #1c3330; }
@@ -135,6 +148,8 @@ class Translator(QWidget):
         self.form_dirty = False
         self.current = None
         self.mapping_path = None
+        self.source = None
+        self.receiving = {}
         self.mode = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 13, 18, 13)
@@ -175,11 +190,25 @@ class Translator(QWidget):
         self.absent_button.hide()
         bar.addWidget(self.absent_button)
         bar.addSpacing(8)
-        self.template_button = button("Excel 양식 저장", lambda: self.export(True))
-        self.import_button = button("Excel 불러오기", self.import_excel)
-        self.result_button = button("결과 Excel 저장", lambda: self.export(False))
-        for b in (self.template_button, self.import_button, self.result_button):
+        self.template_button = button("매핑 양식 저장", lambda: self.export(True))
+        self.import_button = button("매핑 Excel 불러오기", self.import_excel)
+        self.result_button = button("전체 결과 저장", lambda: self.export(False))
+        self.filtered_button = button("표시한 결과 저장", lambda: self.export(False, visible=True))
+        self.filtered_button.hide()
+        for b in (self.template_button, self.import_button, self.result_button, self.filtered_button):
             bar.addWidget(b)
+
+        alerts = QHBoxLayout()
+        layout.addLayout(alerts)
+        self.alerts = {}
+        for title in RECEIVE_FILTERS:
+            badge = button(title, lambda name=title: self.focus_issue(name))
+            badge.setStyleSheet("QPushButton {color:#953710;border:1px solid #e3b89b;background:#fffbf6;}")
+            badge.setToolTip("전체 태그에서 이 상태만 표시합니다.")
+            badge.hide()
+            self.alerts[title] = badge
+            alerts.addWidget(badge)
+        alerts.addStretch()
 
         split = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(split, 1)
@@ -197,7 +226,7 @@ class Translator(QWidget):
         self.search.setClearButtonEnabled(True)
         toolbar.addWidget(self.search, 1)
         self.filter = QComboBox()
-        self.filter.addItems(["전체 상태", "미매핑", "매핑 완료", "자동 해석", "확인 필요"])
+        self.filter.addItems(["전체 상태", "미매핑", "매핑 완료", "자동 해석", "매핑 오류", *RECEIVE_FILTERS])
         self.filter.setMinimumWidth(124)
         toolbar.addWidget(self.filter)
         self.found = label("0개", "muted")
@@ -242,8 +271,11 @@ class Translator(QWidget):
             self.inputs.append(field)
         self.apply_button = button("매핑 적용", self.apply, True)
         self.clear_button = button("매핑 해제", self.clear_rule)
+        self.cancel_button = button("입력 취소", self.cancel_draft)
+        self.cancel_button.setToolTip("이 행에 입력한 변경 취소 (Esc)")
         edit.addWidget(self.apply_button, 2, 4)
         edit.addWidget(self.clear_button, 2, 5)
+        edit.addWidget(self.cancel_button, 2, 5)
         self.note = label("실제 파일이 없으면 ‘예제 열기’에서 매핑을 시험할 수 있습니다.", "muted")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
@@ -257,6 +289,26 @@ class Translator(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(1000)
+        self.watcher = QFileSystemWatcher(self)
+        self.changed = QTimer(self)
+        self.changed.setSingleShot(True)
+        self.changed.timeout.connect(self.poll)
+        self.watcher.directoryChanged.connect(self.schedule_read)
+        self.watcher.fileChanged.connect(self.schedule_read)
+
+    def schedule_read(self, *_):
+        if not self.changed.isActive():
+            self.changed.start(25)
+
+    def focus_issue(self, title):
+        if self.ready():
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+            self.search.clear()
+            self.filter.setCurrentText(title)
+
+    def cancel_draft(self):
+        self.edit_row()
+        self.message("입력을 취소했습니다.")
 
     def message(self, text, error=False):
         self.note.setText(str(text))
@@ -265,21 +317,29 @@ class Translator(QWidget):
 
     def controls(self):
         ready = bool(self.snapshot and self.rows)
-        for widget in (self.open_json, self.save_json, self.template_button, self.import_button, self.absent_button,
-                       self.result_button, self.tree, self.search, self.filter, self.table):
+        for widget in (self.open_json, self.template_button, self.import_button, self.absent_button,
+                       self.result_button, self.filtered_button, self.table):
             widget.setEnabled(ready)
-        editing = ready and self.current in self.rows and not self.mode
+        for widget in (self.tree, self.search, self.filter, *self.alerts.values()):
+            widget.setEnabled(ready and not self.form_dirty)
+        backup = bool(not self.snapshot and self.source and self.rules)
+        self.save_json.setEnabled(ready or backup)
+        self.save_json.setText("설정 사본 저장" if backup else "설정 저장")
+        editing = ready and self.current in self.items and not self.items[self.current].isHidden() and not self.mode
         for field in self.inputs:
             field.setEnabled(editing)
         self.apply_button.setEnabled(editing)
         self.clear_button.setEnabled(editing and self.current in self.rules)
+        self.clear_button.setVisible(not self.form_dirty)
+        self.cancel_button.setVisible(self.form_dirty)
         name = self.mapping_path.name if self.mapping_path else ""
         self.map_name.setText(name + ("  ·  설정 저장 필요" if self.dirty else ""))
         self.map_name.setToolTip(str(self.mapping_path or ""))
 
     def mark_edited(self):
         self.form_dirty = True
-        self.message("입력한 내용을 반영하려면 ‘매핑 적용’을 누르세요.")
+        self.controls()
+        self.message("다른 설비를 찾으려면 매핑을 적용하거나 입력을 취소하세요.")
 
     def ask(self, title, text, ok, details=""):
         box = QMessageBox(self)
@@ -313,6 +373,12 @@ class Translator(QWidget):
         if not self.discard():
             return
         self.file, self.future, self.mapping_path = reader, None, None
+        self.source = snapshot.source
+        self.changed.stop()
+        watched = self.watcher.directories() + self.watcher.files()
+        if watched:
+            self.watcher.removePaths(watched)
+        self.watcher.addPaths([str(reader.path.parent), str(reader.path)])
         self.rules = {}
         self.form_dirty = self.dirty = False
         self.current = self.layout_key = None
@@ -323,11 +389,16 @@ class Translator(QWidget):
         self.filter.setCurrentIndex(0)
         self.tabs.setCurrentIndex(0)
         self.refresh(snapshot)
-        self.message("태그를 골라 대상과 측정 항목을 입력하세요. 여러 태그를 편집할 때는 ‘Excel 양식 저장’을 사용하세요.")
+        self.message("태그를 골라 대상과 측정 항목을 입력하세요. 여러 태그를 편집할 때는 ‘매핑 양식 저장’을 사용하세요.")
 
     def poll(self):
-        if not self.file or self.future is not None:
+        if not self.file:
             return
+        if self.future is not None:
+            self.schedule_read()
+            return
+        if str(self.file.path) not in self.watcher.files():
+            self.watcher.addPath(str(self.file.path))
         self.future = self.pool.submit(self.file.read)
         QTimer.singleShot(20, self.finish_read)
 
@@ -343,7 +414,7 @@ class Translator(QWidget):
             snapshot = future.result()
         except Exception as exc:
             self.live.setText("파일 읽기 실패")
-            self.message(f"USDA를 다시 확인하는 중입니다. {exc}", True)
+            self.message(f"USDA 읽기 실패 · 적용한 매핑은 설정 사본으로 저장할 수 있습니다. {exc}", True)
             self.snapshot = None
             with QSignalBlocker(self.table):
                 for item in self.items.values():
@@ -361,6 +432,8 @@ class Translator(QWidget):
         self.snapshot = snapshot
         self.status = publication_status(snapshot, 10)
         self.rows = preview(snapshot, self.status, self.rules)
+        self.receiving = {k: receive_issue(s, self.rows[k].status) if self.status == "Live" else ""
+                          for k, s in snapshot.tags.items()}
         stamp = snapshot.published_at.astimezone().strftime("%H:%M:%S")
         state = LIVE.get(self.status, self.status)
         if self.status == "Stopped":
@@ -386,6 +459,7 @@ class Translator(QWidget):
         self.template_button.setVisible(not index)
         self.import_button.setVisible(not index)
         self.result_button.setVisible(bool(index))
+        self.filtered_button.hide()
         headers = (["대상", "측정 항목", "값", "단위", "상태", "설명", "서버 경로", "원본 태그"] if index else
                    ["서버 경로", "원본 태그", "NodeId", "원본값", "대상", "측정 항목", "단위", "매핑 상태"])
         self.table.setColumnCount(len(headers))
@@ -454,13 +528,14 @@ class Translator(QWidget):
     def category(self, key):
         row = self.rows[key]
         if row.status in ISSUES:
-            return "확인 필요"
+            return "매핑 오류"
         if key in self.rules:
             return "매핑 완료"
         return "자동 해석" if row.target else "미매핑"
 
     def update_rows(self):
         unset = issues = 0
+        counts = dict.fromkeys(RECEIVE_FILTERS, 0)
         for key, item in self.items.items():
             m = self.rows[key]
             s = self.snapshot.tags[key]
@@ -468,10 +543,15 @@ class Translator(QWidget):
             desc = rule.description if rule else ""
             category = self.category(key)
             unset += int(category == "미매핑")
-            issues += int(category == "확인 필요")
+            issues += int(category == "매핑 오류")
+            problem = self.receiving.get(key)
+            if problem:
+                counts[problem] += 1
             code = s.server_name or s.browse_name or s.display_name or key[2]
             info = f"{s.path_text or '경로 미확인'}\n{key[1]}\n{key[2]}\n{s.data_type}  {s.quality}"
             state = LIVE.get(m.status, m.status)
+            if problem and m.status not in ISSUES:
+                state = problem
             if self.mode:
                 values = (m.target, m.quantity if m.target else "", number(m.value), m.unit, state, desc, location(s), code)
             else:
@@ -483,11 +563,17 @@ class Translator(QWidget):
                 tooltip = text + "\n" + info
                 if item.toolTip(col) != tooltip:
                     item.setToolTip(col, tooltip)
-            color = "#a44425" if category == "확인 필요" else "#905618" if not m.target else "#176147"
+            color = "#a44425" if category == "매핑 오류" or problem else "#905618" if not m.target else "#176147"
             for col in range(8):
-                item.setForeground(col, QColor(color if col in ((4,) if self.mode else (4, 7)) else "#1c3330"))
+                pen = QColor(color if col in ((4,) if self.mode else (4, 7)) else "#1c3330")
+                if item.foreground(col).color() != pen:
+                    item.setForeground(col, pen)
         missing = len(self.rules.keys() - self.snapshot.tags.keys())
-        self.summary.setText(f"전체 {len(self.rows):,}   미매핑 {unset:,}   확인 필요 {issues:,}")
+        self.summary.setText(f"전체 {len(self.rows):,}   미매핑 {unset:,}   매핑 오류 {issues:,}")
+        self.summary.setStyleSheet("color:#983310" if issues else "")
+        for name, count in counts.items():
+            self.alerts[name].setText(f"{name} {count:,}개")
+            self.alerts[name].setVisible(bool(count))
         self.absent_button.setVisible(bool(missing))
         self.absent_button.setText(f"누락 {missing}개 확인")
         self.filter_rows()
@@ -503,7 +589,8 @@ class Translator(QWidget):
         total = 0
         for key, item in self.items.items():
             m, s = self.rows[key], self.snapshot.tags[key]
-            show = key in visible and (not category or category == self.category(key))
+            same_status = (self.receiving.get(key) if category in RECEIVE_FILTERS else self.category(key))
+            show = key in visible and (not category or category == same_status)
             if show and words:
                 rule = self.rules.get(key)
                 text = " ".join((*key, s.path_text, s.display_name, s.browse_name, s.server_name,
@@ -514,12 +601,17 @@ class Translator(QWidget):
                 item.setText(6 if self.mode else 0, location(s, prefix, words))
             total += int(show)
         self.found.setText(f"{total:,}개")
+        self.result_button.setText(f"전체 {len(self.rows):,}개 Excel 저장")
+        self.filtered_button.setVisible(bool(self.mode and 0 < total < len(self.rows)))
+        self.filtered_button.setText(f"표시한 {total:,}개만 저장")
         self.empty.setText("조건에 맞는 태그가 없습니다.")
         self.empty.setVisible(not total)
         if self.current in self.items and self.items[self.current].isHidden() and not self.form_dirty:
             self.table.setCurrentItem(None)
             self.current = None
             self.edit_row()
+        elif self.form_dirty:
+            self.controls()
 
     def select_tag(self, item, previous):
         if self.form_dirty and previous and previous is not item and not self.ask(
@@ -540,8 +632,7 @@ class Translator(QWidget):
             sample, rule = self.snapshot.tags[key], self.rules.get(key)
             m = self.rows[key]
             name = sample.server_name or sample.display_name or key[2]
-            self.detail.setText(f"{name}    ·    {key[2]}    ·    수신 단위 {sample.unit or '미제공'}    ·    "
-                                + (sample.path_text.split("\n")[0] or "경로 미확인"))
+            self.detail.setText(f"{location(sample)}    ·    {name}    ·    {key[2]}    ·    수신 단위 {sample.unit or '미제공'}")
             self.detail.setToolTip(f"{key[1]}\n{sample.path_text}\n서버 단위 {sample.server_unit or '미제공'}")
             values = (m.target, m.quantity if m.target else "", m.unit, rule.description if rule else "")
             if m.status == "Mapping changed":
@@ -552,8 +643,7 @@ class Translator(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape and self.form_dirty:
-            self.edit_row()
-            self.message("입력을 취소했습니다.")
+            self.cancel_draft()
         else:
             super().keyPressEvent(event)
 
@@ -566,7 +656,8 @@ class Translator(QWidget):
 
     def apply(self):
         key = self.current
-        if key not in self.rows:
+        if not self.snapshot or key not in self.items or self.items[key].isHidden():
+            self.message("목록에 보이는 태그를 선택한 뒤 적용하세요.", True)
             return
         try:
             rule = make_rule(self.snapshot.tags[key], *(f.text() for f in self.inputs))
@@ -616,14 +707,21 @@ class Translator(QWidget):
         return None
 
     def save_json_as(self):
-        if not self.ready():
+        backup = self.snapshot is None
+        if backup and not (self.rules and self.source):
             return
-        path = self.save_path("Translator 설정 저장", str(self.mapping_path or "mapping.json"), "json")
-        if path and self.snapshot:
+        if not backup and not self.ready():
+            return
+        name = "mapping-copy.json" if backup else str(self.mapping_path or "mapping.json")
+        path = self.save_path("Translator 설정 저장", name, "json")
+        if path:
             try:
-                save_rules(path, self.snapshot.source, self.rules)
+                save_rules(path, self.source, self.rules)
             except Exception as exc:
                 self.message(exc, True)
+                return
+            if backup:
+                self.message(f"적용한 매핑 {len(self.rules)}개를 사본으로 저장했습니다. 입력 중인 내용은 제외됩니다. {path}")
                 return
             self.mapping_path = path
             self.dirty = False
@@ -655,22 +753,30 @@ class Translator(QWidget):
         self.controls()
         self.message(summary)
 
-    def export(self, mapping):
+    def export(self, mapping, visible=False):
         if not self.ready():
             return
         title, name = ("매핑 양식 저장", "tag-mapping.xlsx") if mapping else ("변환 결과 저장", "measurements.xlsx")
-        path = self.save_path(title, name, "xlsx")
+        keys = [k for k, item in self.items.items() if not item.isHidden()] if visible else None
+        if visible and not keys:
+            return
+        path = self.save_path(title, "filtered.xlsx" if visible else name, "xlsx")
         if not path or not self.snapshot:
             return
         try:
             if mapping:
                 template(path, self.snapshot, self.rules)
             else:
-                export_results(path, self.snapshot, self.rules, self.rows)
+                if visible and any(k not in self.rows for k in keys):
+                    self.message("태그 목록이 변경됐습니다. 저장할 항목을 다시 확인하세요.", True)
+                    return
+                rows = {k: self.rows[k] for k in keys} if visible else self.rows
+                export_results(path, self.snapshot, self.rules, rows)
         except Exception as exc:
             self.message(f"Excel 파일을 저장하지 못했습니다. {exc}", True)
             return
-        self.message(f"{path.name} 저장 완료" + ("    ·    녹색 열에 대상과 측정 항목을 채운 뒤 Excel 불러오기를 누르세요." if mapping else ""))
+        self.message(f"{path.name} 저장 완료" + ("    ·    녹색 열을 채운 뒤 ‘매핑 Excel 불러오기’를 누르세요."
+                                               if mapping else f" · {len(rows):,}개"))
 
     def import_excel(self):
         if not self.ready():
@@ -690,7 +796,19 @@ class Translator(QWidget):
             box.setWindowTitle("Excel 매핑 확인")
             box.setTextFormat(Qt.TextFormat.PlainText)
             box.setText(str(exc))
+            if isinstance(exc, TemplateErrors):
+                box.setDetailedText("\n".join(exc.issues))
+                save = box.addButton("오류 목록 저장", QMessageBox.ButtonRole.ActionRole)
+                box.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
             box.exec()
+            if isinstance(exc, TemplateErrors) and box.clickedButton() == save:
+                path = self.save_path("오류 목록 저장", "mapping-errors.txt", "txt")
+                if path:
+                    try:
+                        path.write_text("\n".join(exc.issues), encoding="utf-8-sig")
+                        self.message(f"오류 {len(exc.issues)}개 저장 · {path}")
+                    except OSError as err:
+                        self.message(str(err), True)
             return
         existing = len(self.rules.keys() & entries.keys())
         detail = "\n".join(f"{key[2]}  →  {r.target} / {r.quantity}  {r.unit}" for key, r in entries.items())
@@ -706,6 +824,8 @@ class Translator(QWidget):
     def closeEvent(self, event):
         if self.discard():
             self.timer.stop()
+            self.changed.stop()
+            self.file = None
             self.future = None
             self.pool.shutdown(wait=True, cancel_futures=True)
             event.accept()

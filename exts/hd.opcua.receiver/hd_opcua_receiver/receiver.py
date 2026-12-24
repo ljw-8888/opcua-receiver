@@ -131,6 +131,7 @@ class Receiver:
         self._on_session_lost = on_session_lost
         self.diagnostics = diagnostics
         self.tags = []
+        self.direct_keys = set()
         self.folders = []
         self.catalog = None
         self.namespaces = []
@@ -229,6 +230,7 @@ class Receiver:
             self.tags.append(previous)
         previous.update(unit=unit, server_unit=unit, data_type=data_type, server_display_name=display.Text or "",
                         browse_name=browse_name.Name or "", browse_uri=self.namespaces[browse_name.NamespaceIndex])
+        self.direct_keys.add(key)
         return key
 
     async def metadata(self, keys):
@@ -361,6 +363,7 @@ class Receiver:
                     async with client:
                         self.namespaces = await client.get_namespace_array()
                         self.catalog = None
+                        self.direct_keys.clear()
                         for tag in self.tags:
                             tag.update(unit="", server_unit="", data_type="", paths=[], paths_json="[]",
                                        path_text="", search_paths=[])

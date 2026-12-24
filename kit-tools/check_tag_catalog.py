@@ -19,7 +19,7 @@ from pxr import Sdf
 
 import receiver_gui as gui
 from check_output import until
-from tag_files import check_selection, load_selection
+from tag_files import check_selection, load_selection, manual_unit, save_selection
 from latest_excel import save_latest
 
 # Load the real Kit session without importing omni.ui outside a running Kit app.
@@ -96,6 +96,24 @@ async def exercise(directory, count):
             await until(lambda: panel.receiver.state == "Connected")
             panel.reset_browser()
             await panel.browse_task
+            direct = await panel.receiver.add_node("i=30000", URI)
+            source = next(t for t in panel.receiver.tags if t["identifier"] == direct)
+            assert manual_unit(source, "") == manual_unit(source, "barG") == ""
+            assert manual_unit({"server_unit": ""}, "barG") == "barG"
+            try:
+                manual_unit(source, "kPa")
+            except ValueError as exc:
+                assert "barG" in str(exc)
+            else:
+                raise AssertionError("A manual label replaced the server unit")
+            path = directory / "manual.json"
+            save_selection(path, endpoint, [source], {})
+            manual = load_selection(path, endpoint)
+            assert (await check_selection(panel.receiver, manual))[0] == {direct}
+            # An unverified cache entry alone must not authorize a file-based lookup.
+            panel.receiver.direct_keys.clear()
+            assert (await check_selection(panel.receiver, manual))[2] == ["i=30000"]
+            assert (await check_selection(panel.receiver, manual, {direct: source}))[0] == {direct}
             root = panel.groups.topLevelItem(0)
             area = next(root.child(i) for i in range(root.childCount()) if root.child(i).text(0) == "공정 A")
             panel.groups.setCurrentItem(area)

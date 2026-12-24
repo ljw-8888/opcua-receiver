@@ -19,7 +19,7 @@ import gui
 from hd_usda_translator.mapping import load_rules, make_rule, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
 from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
-from workbook import export_results, read_template, template
+from workbook import TemplateErrors, export_results, read_template, template
 
 app = QApplication.instance() or QApplication([])
 gui.configure(app)
@@ -55,6 +55,64 @@ class EditorTests(unittest.TestCase):
             make_rule(replace(self.sample, unit="kPa"), "S", "P", "barG")
         changed = replace(self.sample, state="Current", quality="BadNoCommunication")
         self.assertIsNone(translate(replace(self.data, tags={self.key: changed}), "Live", rules)[0].value)
+
+    def test_extra_routes_and_real_metadata_changes(self):
+        sample = replace(self.sample, state="Current")
+        route, = sample.paths
+        def other(n):
+            return (*route[:-2], replace(route[-2], identifier=f"i={n}", display_name=f"EQ_{n}"), route[-1])
+        new = replace(sample, paths=(other(8), route))
+        self.assertTrue(self.rule.matches(new))
+        self.assertFalse(self.rule.matches(replace(sample, paths=(other(8),))))
+        self.assertFalse(self.rule.matches(replace(new, data_type="Int32")))
+        self.assertFalse(self.rule.matches(replace(new, server_unit="kPa", unit="kPa")))
+        multi = make_rule(new, "Tank", "Level")
+        self.assertTrue(multi.matches(replace(new, paths=(other(9), route, other(8)))))
+        self.assertFalse(multi.matches(replace(new, paths=(other(9), route, other(7)))))
+        path = self.path / "multi.json"
+        save_rules(path, self.data.source, {self.key: multi})
+        self.assertEqual(load_rules(path, self.data.source)[self.key], multi)
+        xlsx = self.path / "old.xlsx"
+        template(xlsx, self.data, self.rules)
+        self.assertIn(self.key, read_template(xlsx, replace(self.data, tags={self.key: new}), {}))
+        for rules in (None, self.rules):
+            conflict = replace(new, unit="kPa", server_unit="barG")
+            m, = translate(replace(self.data, tags={self.key: conflict}), "Live", rules)
+            self.assertEqual((m.value, m.status), (None, "Check unit"))
+
+    def test_unapplied_edits_and_receive_filters(self):
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.load(ROOT / "translator/example.usda")
+        w.table.setCurrentItem(w.items[self.key])
+        w.inputs[0].setText("Stream 1")
+        w.inputs[1].setText("Pressure")
+        w.mark_edited()
+        self.assertFalse(w.tree.isEnabled() or w.search.isEnabled())
+        w.search.setText("EQ_002")
+        self.assertFalse(w.apply_button.isEnabled())
+        w.apply()
+        self.assertFalse(w.rules)
+        w.cancel_button.click()
+        w.search.clear()
+        self.assertTrue(w.tree.isEnabled() and w.search.isEnabled())
+        keys = sorted(self.data.tags)
+        tags = {k: replace(v, state="Current") for k, v in self.data.tags.items()}
+        tags[keys[0]] = replace(tags[keys[0]], quality="BadNoCommunication")
+        tags[keys[1]] = replace(tags[keys[1]], state="Waiting")
+        tags[keys[2]] = replace(tags[keys[2]], state="Stale")
+        w.refresh(replace(self.data, tags=tags, connection="Connected", publishing=True,
+                          published_at=datetime.now(timezone.utc)))
+        for i, name in enumerate(("품질 불량", "수신 대기", "이전 값")):
+            w.alerts[name].click()
+            self.assertEqual([k for k, row in w.items.items() if not row.isHidden()], [keys[i]])
+        w.tabs.setCurrentIndex(1)
+        file = self.path / "filtered.xlsx"
+        with patch.object(w, "save_path", return_value=file):
+            w.filtered_button.click()
+        with closing(load_workbook(file)) as book:
+            self.assertEqual(book.active.max_row, 2)
+        w.close()
 
     def test_many_codes_reversed_changed_and_stale(self):
         now = datetime.now(timezone.utc)
@@ -98,6 +156,12 @@ class EditorTests(unittest.TestCase):
             book.save(path)
             with self.assertRaises(ValueError):
                 read_template(path, self.data, {})
+            for n in range(2, 20):
+                sheet[f"D{n}"] = "=1+1"
+            book.save(path)
+            with self.assertRaises(TemplateErrors) as err:
+                read_template(path, self.data, {})
+            self.assertEqual(len(err.exception.issues), 18)
         rows = gui.preview(self.data, "Stopped", self.rules)
         dest = self.path / "result.xlsx"
         export_results(dest, self.data, self.rules, rows)
@@ -139,6 +203,9 @@ class ReceiverIntegration(unittest.IsolatedAsyncioTestCase):
         from receiver import Receiver
         from latest_usda import UsdaOutput
 
+        # The server and 501 subscriptions share one loop here. Tracing every
+        # callback in unittest's debug mode can itself expire the subscription.
+        asyncio.get_running_loop().set_debug(False)
         with closing(socket.socket()) as sock:
             sock.bind(("127.0.0.1", 0))
             endpoint = f"opc.tcp://127.0.0.1:{sock.getsockname()[1]}"

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -74,6 +75,31 @@ def original(key, sample):
     return (*cols, digest)
 
 
+class TemplateErrors(ValueError):
+    def __init__(self, issues):
+        self.issues = issues
+        super().__init__(f"오류 {len(issues)}건 · 매핑을 적용하지 않았습니다.\n" + "\n".join(issues[:5]))
+
+
+def original_matches(key, sample, cols):
+    if original(key, sample) == cols:
+        return True
+    # Verify the original subset with its stored digest when browsing has
+    # revealed additional paths since the template was exported.
+    if not cols[0] or not sample.paths:
+        return False
+    paths = {}
+    for route in sample.paths:
+        name = " › ".join(n.name for n in route)
+        if name in paths:
+            return False
+        paths[name] = route
+    names = cols[0].split("\n")
+    if any(n not in paths for n in names):
+        return False
+    return original(key, replace(sample, paths=tuple(paths[n] for n in names))) == cols
+
+
 def template(path, snapshot, rules):
     book, sheet = create_sheet("태그 매핑", HEADERS, (51, 25, 15, 22, 23, 15, 28, 15, 32, 36, 44, 14), True)
     for col, text in zip("DEFG", (
@@ -93,7 +119,7 @@ def template(path, snapshot, rules):
 
 def read_template(path, snapshot, rules):
     book = load_workbook(path, read_only=True, data_only=False, keep_links=False)
-    entries, issues, seen = {}, [], set()
+    entries, issues, seen, lines = {}, [], set(), {}
     try:
         if "태그 매핑" not in book.sheetnames:
             raise ValueError("‘Excel 양식 저장’으로 만든 파일을 선택하세요.")
@@ -115,18 +141,26 @@ def read_template(path, snapshot, rules):
                 issues.append(f"{line}행  태그 주소가 중복됩니다. {key[2]}")
             elif sample is None:
                 issues.append(f"{line}행  현재 USDA에 없는 주소입니다. {key[2]}")
-            elif original(key, sample) != cols[:3] + cols[7:]:
+            elif not original_matches(key, sample, cols[:3] + cols[7:]):
                 issues.append(f"{line}행  원본 정보가 달라졌습니다. {key[2]}")
             else:
                 try:
                     entries[key] = make_rule(sample, *fields)
+                    lines[key] = line
                 except ValueError as exc:
                     issues.append(f"{line}행  {exc}")
             seen.add(key)
     finally:
         book.close()
+    assigned = {}
+    for key, rule in (rules | entries).items():
+        ref = f"{lines[key]}행" if key in lines else f"기존 매핑 {key[2]}"
+        if rule.output in assigned:
+            issues.append(f"{assigned[rule.output]} · {ref}  {rule.target} / {rule.quantity} 중복")
+        else:
+            assigned[rule.output] = ref
     if issues:
-        raise ValueError(f"확인할 행 {len(issues)}개 · 적용하지 않았습니다.\n" + "\n".join(issues[:12]))
+        raise TemplateErrors(issues)
     if not entries:
         raise ValueError("녹색 열에 대상과 측정 항목을 입력하세요.")
     validate(snapshot.source, rules | entries)

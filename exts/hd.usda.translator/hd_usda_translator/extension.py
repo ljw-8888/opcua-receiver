@@ -144,12 +144,17 @@ class TranslatorExtension(omni.ext.IExt):
             self._display(None, None, "Reading " + file.path.name, "Reading USDA")
 
     async def _watch(self, file, timeout, notice):
+        loop = asyncio.get_running_loop()
+        shown, previous_status, redraw = None, None, 0
         while True:
             snapshot, status, detail, idle_status = None, None, notice, "Waiting for USDA"
             if file:
                 try:
                     snapshot = await asyncio.to_thread(file.read)
                     status = publication_status(snapshot, timeout)
+                    if snapshot is shown and status == previous_status and loop.time() < redraw:
+                        await asyncio.sleep(0.1)
+                        continue
                     _publish(snapshot, status, self._rules)
                 except Exception as exc:
                     snapshot, status = None, None
@@ -164,7 +169,9 @@ class TranslatorExtension(omni.ext.IExt):
                 if self._status.text != message:
                     carb.log_warn(f"[hd.usda.translator] {message}")
                 self._status.text = message
-            await asyncio.sleep(1)
+            shown, previous_status, redraw = snapshot, status, loop.time() + 1
+            # SnapshotFile stats the file and only parses a new version.
+            await asyncio.sleep(0.1 if snapshot else 1)
 
     def _close_source(self):
         if self._source_window:
@@ -205,10 +212,10 @@ class TranslatorExtension(omni.ext.IExt):
         self._mount(window)
         self._badge.refresh(self._tags.selected, by_field, status, idle_status)
         self._status.text = f"{status}  ·  {snapshot.source}" if snapshot else notice
-        if snapshot and self._rules is not None:
-            issues = sum(m.status in ("Unmapped", "Mapping changed", "Duplicate")
+        if snapshot:
+            issues = sum(m.status in ("Unmapped", "Mapping changed", "Duplicate", "Check unit", "Out of range")
                          for m in get_latest_measurements())
-            missing = len(self._rules.keys() - snapshot.tags.keys())
+            missing = len((self._rules or {}).keys() - snapshot.tags.keys())
             self._status.text += f"  ·  Review {issues}  ·  Absent {missing}"
 
     def _detach(self):

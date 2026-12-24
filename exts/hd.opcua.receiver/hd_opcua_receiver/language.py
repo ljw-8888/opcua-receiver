@@ -1,6 +1,12 @@
 """Readable controls when a running host has already built a Latin-only font atlas."""
 
 ENGLISH = {
+    "표시 {n}개 · 수신 대상 총 {m}개": "Showing {n} · {m} selected in total",
+    "서버 단위는 {unit}입니다. 단위를 비우거나 서버 단위와 같게 입력하세요.": "Server unit: {unit}. Leave the unit empty or use the server unit.",
+    "값 수신 {n}/{m}": "Received {n}/{m}",
+    "단위 불일치": "Unit mismatch",
+    "등록 삭제 · 현재 수신 목록 유지": "Registration removed. Current selection retained.",
+    "태그 {n}개 · 경로 {m}개": "{n} tags · {m} paths",
     "하위 포함": "Include children", "다시 조회": "Refresh", "조회 중지": "Stop browsing",
     "서버 경로": "Server path", "경로 미확인": "Unknown path",
     "현재 목록에서 경로, 이름, NodeId 검색": "Search by path, name or NodeId",

@@ -51,11 +51,20 @@ class MeasurementApiTests(unittest.TestCase):
     def test_array_values_do_not_share_mutable_storage_with_the_reader(self):
         sample = next(iter(self.snapshot.tags.values()))
         values = Vt.IntArray([3, 4])
-        key = (self.snapshot.source, "urn:example", "s=array")
+        key = (self.snapshot.source, "urn:example", "s=Equipment/1/Array")
         snapshot = replace(self.snapshot, tags={key: replace(sample, value=values, state="Current", quality="Good")})
         _publish(snapshot, "Live")
         values[0] = 9
         self.assertEqual(get_latest_measurements()[0].value, (3, 4))
+
+    def test_unknown_source_requires_a_mapping_even_before_loading_json(self):
+        sample = next(iter(self.snapshot.tags.values()))
+        key = (self.snapshot.source, "urn:plant", "i=1001")
+        snapshot = replace(self.snapshot, tags={key: replace(sample, state="Current", quality="Good")})
+        for rules in (None, {}):
+            _publish(snapshot, "Live", rules)
+            row, = get_latest_measurements()
+            self.assertEqual((row.status, row.value), ("Unmapped", None))
 
     def test_overlay_matches_translated_fields_across_reordering_and_source_address_changes(self):
         badge = ScreenBadge.__new__(ScreenBadge)

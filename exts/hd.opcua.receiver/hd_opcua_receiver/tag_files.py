@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from asyncua import ua
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -65,6 +66,28 @@ def export_catalog(path, endpoint, tags):
             table.column_dimensions[get_column_letter(cell.column)].width = width
     with new_file(path, ".xlsx") as temp:
         book.save(temp)
+    return number
+
+
+def manual_unit(tag, requested, translate=str):
+    """Manual units fill missing metadata. They never change the scale of a sample."""
+    unit = requested.strip()
+    source = tag.get("server_unit", tag.get("unit", "")).strip()
+    if source and unit and unit != source:
+        raise ValueError(translate("서버 단위는 {unit}입니다. 단위를 비우거나 서버 단위와 같게 입력하세요.").format(unit=source))
+    return "" if source else unit
+
+
+def apply_override(row, record):
+    if not record:
+        return
+    row["metric"] = record["metric"]
+    source = row["server_unit"] or row["unit"]
+    requested = record.get("unit_override", "")
+    row["unit"] = source or requested
+    # A server can start supplying a unit during reconnection.
+    if source and requested and source.strip() != requested.strip():
+        row.update(value=None, raw_value=None, quality="UnitMismatch")
 
 
 def _routes(tag):
@@ -76,6 +99,7 @@ def save_selection(path, endpoint, tags, overrides):
     rows = []
     for tag in tags:
         override = overrides.get(tag["identifier"], {})
+        manual_unit(tag, override.get("unit_override", ""))
         row = {k: tag.get(k, "") for k in ("namespace_uri", "node_id", "browse_name", "data_type", "server_unit")}
         row.update(routes=_routes(tag), alias=override.get("metric", ""), unit_override=override.get("unit_override", ""))
         rows.append(row)
@@ -106,11 +130,28 @@ def load_selection(path, endpoint):
     return records
 
 
-async def check_selection(receiver, records):
-    """Only compare with this session's discovered nodes. Never connect to an imported URL."""
+async def check_selection(receiver, records, registered=None):
+    """Check discovered nodes or locally registered addresses on the current server."""
     client = receiver.client
     catalog = receiver.catalog
-    available = catalog.keys if catalog else set()
+    available = set(catalog.keys) if catalog else set()
+    # A directly added Variable was already resolved and read in this session.
+    # Do not treat stale cache entries or arbitrary imported addresses as verified.
+    if registered:
+        for key in (records.keys() & registered.keys()) - available - receiver.direct_keys:
+            if records[key]["routes"]:
+                continue
+            # Only a previously registered direct address can be looked up.
+            # Never issue reads based solely on an imported file.
+            if not client or client is not receiver.client:
+                raise ValueError("Connection changed")
+            local = registered[key]
+            try:
+                await receiver.add_node(local["node_id"], local["namespace_uri"])
+            except (ua.UaStatusCodeError, ValueError):
+                continue
+    known = {t["identifier"]: t for t in receiver.tags}
+    available.update(receiver.direct_keys & known.keys())
     await receiver.metadata(records.keys() & available)
     if client is not receiver.client or not client:
         raise ValueError("Connection changed")
@@ -119,9 +160,11 @@ async def check_selection(receiver, records):
         if key not in available:
             missing.append(saved["node_id"])
             continue
-        tag = catalog.by_key[key]
+        tag = known[key]
         routes = _routes(tag)
         if (any(route not in routes for route in saved["routes"])
+                or (saved["unit_override"] and tag.get("server_unit")
+                    and saved["unit_override"] != tag["server_unit"])
                 or any(saved[f] != tag.get(f, "") for f in ("browse_name", "server_unit", "data_type"))):
             changed.append(saved["node_id"])
             continue

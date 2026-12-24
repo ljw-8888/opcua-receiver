@@ -1,7 +1,6 @@
 """Receiver session shared by the Kit settings window and scene consumers."""
 
 import asyncio
-import contextlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,7 +9,8 @@ from filelock import FileLock
 
 from .language import tr
 from .latest_excel import hysys_definitions, save_latest
-from .latest_usda import UsdaOutput
+from .latest_usda import UsdaOutput, next_save, received_count
+from .tag_files import apply_override, manual_unit
 from .receiver import NAMESPACE, Receiver, address_key, interval
 from .tag_catalog import ROOT_NODE
 
@@ -158,12 +158,13 @@ class Session:
 
     async def register(self, node, uri, alias, unit):
         tag = await self._resolve(node, uri)
-        unit = unit.strip()
+        unit = manual_unit(tag, unit, tr)
         record = dict(tag, metric=alias.strip() or tag["metric"], unit=unit or tag["unit"], unit_override=unit)
         self.persist(add=record)
         return tag["identifier"]
 
     async def include_registered(self, keys):
+        checked = {}
         for key in keys:
             record = self.registered[key]
             tag = await self._resolve(record["node_id"], record["namespace_uri"])
@@ -173,8 +174,9 @@ class Session:
                 unit = record["unit"]
                 record = dict(record, unit_override=unit if unit != tag["unit"] else "")
                 self.persist(add=record)
-            self.overrides[key] = record
-            self.chosen.add(key)
+            checked[key] = dict(record, unit_override=manual_unit(tag, record["unit_override"], tr))
+        self.overrides.update(checked)
+        self.chosen.update(checked)
         self.revision += 1
 
     def choose(self, keys, enabled):
@@ -214,7 +216,10 @@ class Session:
         self.revision += 1
 
     def display_unit(self, key, server_unit):
-        return self.overrides.get(key, {}).get("unit_override") or server_unit
+        requested = self.overrides.get(key, {}).get("unit_override")
+        if requested and server_unit and requested != server_unit:
+            return tr("단위 불일치")
+        return server_unit or requested or ""
 
     def snapshot(self, *, for_excel=False):
         if not for_excel and self.receiver.state != "Connected":
@@ -222,15 +227,15 @@ class Session:
         rows = self.receiver.snapshot(for_excel=for_excel)
         for row in rows:
             key = address_key(row["namespace_uri"], row["identifier"])
-            override = self.overrides.get(key)
-            if override:
-                row.update(metric=override["metric"], unit=self.display_unit(key, row["unit"]))
+            apply_override(row, self.overrides.get(key))
         return rows
 
     async def _write(self, path, seconds):
         usda = UsdaOutput(path, tr) if path.suffix.lower() == ".usda" else None
         try:
             with FileLock(str(path) + ".lock", timeout=0):
+                loop = asyncio.get_running_loop()
+                deadline = loop.time()
                 while True:
                     self._wake_writer.clear()
                     stopping = self._stop_save
@@ -250,6 +255,7 @@ class Session:
                             if not usda:
                                 self.preview = (path.name, self.last_save, tables)
                             self.save_status = tr("{name} 저장 완료 · {n:g}초 간격").format(name=path.name, n=seconds)
+                            self.save_status += " · " + tr("값 수신 {n}/{m}").format(n=received_count(rows), m=len(rows))
                         else:
                             self.save_status = tr("수신 대기 중")
                     except OSError as exc:
@@ -260,8 +266,12 @@ class Session:
                         break
                     if self._stop_save:
                         continue
-                    with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(self._wake_writer.wait(), seconds)
+                    deadline = next_save(deadline, seconds, loop.time())
+                    try:
+                        await asyncio.wait_for(self._wake_writer.wait(), max(0, deadline - loop.time()))
+                        deadline = loop.time()
+                    except TimeoutError:
+                        pass
             self.save_status = tr("파일 저장 중지")
         except Exception as exc:
             self.save_status = tr("파일 저장 중지") + " · " + str(exc)

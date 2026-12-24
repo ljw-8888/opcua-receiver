@@ -1,7 +1,6 @@
 """Standalone OPC UA receiver. Run on the receiver VM's desktop."""
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
@@ -23,9 +22,9 @@ from latest_excel import hysys_definitions, save_latest
 from saved_preview import SavedPreview
 from telemetry import (LEGACY_PREFIX, NAMESPACE, Receiver, SECURITY_MODES, address_key, interval,
                        validate_endpoint)
-from latest_usda import UsdaOutput
+from latest_usda import UsdaOutput, next_save, received_count
 from tag_catalog import ROOT_NODE, matches, path_label
-from tag_files import check_selection, export_catalog, load_selection, save_selection
+from tag_files import apply_override, check_selection, export_catalog, load_selection, manual_unit, save_selection
 
 
 ROOT = Path(__file__).resolve().parent
@@ -190,6 +189,7 @@ class Panel(QWidget):
         self.field(tags, 1, 0, "node", "NodeId", span=3)
         self.field(tags, 2, 0, "alias", "표시명")
         self.field(tags, 2, 2, "unit", "단위")
+        self.fields["unit"].setPlaceholderText("서버에 없을 때만")
         tags.addWidget(self.button("등록", self.add), 2, 4)
         self.registered_tree = QTreeWidget()
         self.registered_tree.setHeaderLabels(["표시명", "NodeId", "Namespace URI", "단위"])
@@ -241,13 +241,20 @@ class Panel(QWidget):
         self.group_hint.setObjectName("groupHint")
         self.group_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.group_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        QVBoxLayout(self.tree.viewport()).addWidget(self.group_hint)
+        empty = QVBoxLayout(self.tree.viewport())
+        empty.addStretch()
+        empty.addWidget(self.group_hint)
+        self.scan_empty = QPushButton("하위 설비 태그 조회")
+        self.scan_empty.clicked.connect(self.scan_branch)
+        empty.addWidget(self.scan_empty, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty.addStretch()
+        self.scan_empty.hide()
         self.group_hint.hide()
         line.addWidget(self.button("전체 선택", self.select_visible))
         line.addWidget(self.button("전체 선택 해제", self.deselect_visible))
         self.actions = QPushButton("목록 관리")
         menu = QMenu(self.actions)
-        self.export_action = menu.addAction("현재 목록을 Excel로 내보내기…")
+        self.export_action = menu.addAction("원본 태그 목록을 Excel로 내보내기…")
         self.save_action = menu.addAction("수신할 태그 목록 저장…")
         self.load_action = menu.addAction("수신할 태그 목록 불러오기…")
         for action, operation in ((self.export_action, "export"), (self.save_action, "save"), (self.load_action, "load")):
@@ -292,19 +299,23 @@ class Panel(QWidget):
         self.browser_layout.addLayout(sidebar, 1)
         self.browser_layout.addWidget(self.tree, 4)
         receive.addLayout(self.browser_layout, 1)
-        group = QGroupBox("파일 저장")
+        group = QGroupBox("수신값 저장")
         receive.addWidget(group)
-        output = QGridLayout(group)
-        output.setColumnStretch(1, 1)
+        file_box = QVBoxLayout(group)
+        self.save_options = QWidget()
+        file_box.addWidget(self.save_options)
+        output = QGridLayout(self.save_options)
+        output.setContentsMargins(0, 0, 0, 0)
+        output.setColumnStretch(4, 1)
         self.field(output, 0, 0, "format", "저장 형식", EXCEL, choices=[EXCEL, USDA])
         self.fields["format"].setMaximumWidth(200)
-        self.field(output, 1, 0, "file", "결과 파일", span=3)
+        self.field(output, 1, 0, "file", "결과 파일", span=4)
         self.fields["file"].setPlaceholderText("저장 경로와 파일명.xlsx")
         self.fields["usda_file"] = QLineEdit()
         self.fields["usda_file"].setPlaceholderText("저장 경로와 파일명.usda")
-        output.addWidget(self.fields["usda_file"], 1, 1, 1, 3)
+        output.addWidget(self.fields["usda_file"], 1, 1, 1, 4)
         file_actions = QHBoxLayout()
-        output.addLayout(file_actions, 1, 4)
+        output.addLayout(file_actions, 1, 5)
         file_actions.addWidget(self.button("파일 선택", self.pick_file))
         file_help = QToolButton()
         file_help.setText("?")
@@ -314,21 +325,30 @@ class Panel(QWidget):
         file_help.clicked.connect(lambda: QWhatsThis.showText(
             file_help.mapToGlobal(file_help.rect().bottomLeft()), file_help.whatsThis(), file_help))
         file_actions.addWidget(file_help)
-        self.field(output, 2, 0, "seconds", "저장 주기 (초)", "5")
+        self.field(output, 0, 2, "seconds", "저장 주기 (초)", "5")
         self.fields["seconds"].setMaximumWidth(100)
         self.fields["usda_seconds"] = QLineEdit("1")
         self.fields["usda_seconds"].setMaximumWidth(100)
-        output.addWidget(self.fields["usda_seconds"], 2, 1)
-        output.addWidget(self.button("수신·저장 시작", self.start, True), 2, 3)
-        output.addWidget(self.button("파일 저장 중지", self.stop), 2, 4)
-        output.addWidget(self.button("수신 중지", self.pause_receiving), 2, 5)
+        output.addWidget(self.fields["usda_seconds"], 0, 3)
+        actions = QHBoxLayout()
+        file_box.addLayout(actions)
+        self.fold = QPushButton("저장 설정 접기")
+        self.fold.setCheckable(True)
+        self.fold.toggled.connect(self.fold_settings)
+        actions.addWidget(self.fold)
+        actions.addStretch()
         self.preview_button = self.button("Excel 저장값 보기", self.preview.show)
-        output.addWidget(self.preview_button, 1, 5)
+        actions.addWidget(self.preview_button)
+        actions.addWidget(self.button("수신·저장 시작", self.start, True))
+        actions.addWidget(self.button("파일 저장 중지", self.stop))
+        actions.addWidget(self.button("수신 중지", self.pause_receiving))
+        status = QHBoxLayout()
+        file_box.addLayout(status)
         self.save_status = QLabel("저장 대기")
         self.save_status.setWordWrap(True)
-        output.addWidget(self.save_status, 3, 0, 1, 4)
+        status.addWidget(self.save_status, 1)
         self.last_save = QLabel("마지막 저장 성공 (UTC)  —")
-        output.addWidget(self.last_save, 3, 4)
+        status.addWidget(self.last_save)
         self.note = QLabel("서버에 연결한 뒤 수신할 태그를 선택하세요.")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
@@ -362,6 +382,10 @@ class Panel(QWidget):
             self.browser_layout.addWidget(self.tree, 4)
         self.tree.show()
         self.sync_tree()
+
+    def fold_settings(self, folded):
+        self.save_options.setVisible(not folded)
+        self.fold.setText("저장 설정 펼치기" if folded else "저장 설정 접기")
 
     def update_format(self):
         excel = self.get("format") == EXCEL
@@ -439,14 +463,20 @@ class Panel(QWidget):
         catalog = self.receiver.catalog
         count = len(catalog.keys) if catalog else 0
         self.all_view.setText(f"조회한 태그 ({count:,})")
-        self.scope.setText(f"{len(displayed):,}개 중 {len(displayed & self.chosen):,}개 선택" if connected else "")
+        scope = "검색 결과" if self.search.text().strip() else "표시"
+        self.scope.setText(f"{scope} {len(displayed):,}개 · 수신 대상 총 {len(self.chosen):,}개" if connected else "")
+        self.controls["start"].setText("저장 재개" if receiving and not saving else
+                                       f"{len(self.chosen):,}개 수신·저장 시작" if self.chosen else "수신·저장 시작")
+        self.fold.setVisible(receiving or saving)
+        if not receiving and not saving:
+            self.fold.setChecked(False)
         self.groups.setEnabled(connected and not self.busy)
         self.chosen_view.setEnabled(connected and not self.busy)
         self.all_view.setEnabled(connected and not self.busy and bool(count))
         self.scan_button.setEnabled(connected and (self.recursive or (not self.busy and self.groups.currentItem() is not None)))
         self.scan_button.setText("조회 중지" if self.recursive else "하위까지 조회")
         self.actions.setEnabled(connected and not self.busy)
-        self.export_action.setText(f"현재 목록 {len(displayed):,}개를 Excel로 내보내기…")
+        self.export_action.setText(f"원본 태그 목록 {len(displayed):,}개를 Excel로 내보내기…")
         self.save_action.setText(f"수신할 태그 목록 {len(self.chosen):,}개 저장…")
         self.export_action.setEnabled(bool(displayed))
         self.save_action.setEnabled(bool(self.chosen))
@@ -647,11 +677,14 @@ class Panel(QWidget):
         elif self.chosen_view.isChecked():
             hint = "왼쪽에서 서버 항목을 고른 뒤 받을 태그를 체크하세요."
         elif group and group.childCount():
-            hint = "왼쪽 항목을 선택하거나 ‘하위까지 조회’를 누르세요."
+            hint = "바로 아래에 태그가 없습니다. 하위 설비를 선택하거나 한 번에 조회하세요."
         else:
             hint = "표시할 태그가 없습니다."
         self.group_hint.setText(hint)
         self.group_hint.setVisible(self.tabs.currentIndex() == 0 and not self.displayed_keys())
+        self.scan_empty.setVisible(not self.group_hint.isHidden() and bool(group and group.childCount())
+                                   and not self.search.text().strip() and not self.busy
+                                   and self.receiver.state == "Connected")
         self.show_count()
 
     def update_rows(self):
@@ -679,9 +712,12 @@ class Panel(QWidget):
             value = sample.get("value")
             shown = f"{value:.7g}" if isinstance(value, float) else ("" if value is None else str(value))
             path = path_label(tag, parent, query)
-            unit = label.get("unit_override") or sample.get("unit", tag["unit"])
+            source = sample.get("unit", tag["unit"])
+            requested = label.get("unit_override", "")
+            unit = source or requested
+            conflict = source and requested and source != requested
             stamp = sample.get("received_at", "").replace("T", " ").removesuffix("+00:00")
-            values = (label["metric"], tag["node_id"], shown, unit, sample.get("quality", ""),
+            values = (label["metric"], tag["node_id"], shown, unit, "단위 불일치" if conflict else sample.get("quality", ""),
                       stamp[11:19], path or "경로 미확인")
             item = self.items.get(key)
             if item is None:
@@ -859,7 +895,7 @@ class Panel(QWidget):
                     if str(exc) == "Endpoint mismatch":
                         raise ValueError("현재 연결한 서버와 목록에 저장된 서버 주소가 다릅니다.") from exc
                     raise ValueError("수신기에서 저장한 태그 목록(.json)을 선택하세요.") from exc
-                checked = await check_selection(self.receiver, records)
+                checked = await check_selection(self.receiver, records, self.registrations.get(self.receiver.url))
                 self.confirm_selection(client, *checked)
                 return
             keys = self.displayed_keys() if op == "export" else self.chosen.copy()
@@ -868,10 +904,11 @@ class Panel(QWidget):
             failed = await self.receiver.metadata(keys)
             tags = [t.copy() for t in self.receiver.tags if t["identifier"] in keys]
             if op == "export":
-                await asyncio.to_thread(export_catalog, path, self.receiver.url, tags)
+                paths = await asyncio.to_thread(export_catalog, path, self.receiver.url, tags)
             else:
                 await asyncio.to_thread(save_selection, path, self.receiver.url, tags, self.manual_selection.copy())
             self.note.setText(f"{Path(path).name} 저장 완료 · 태그 {len(tags):,}개"
+                              + (f" · 경로 {paths:,}개" if op == "export" else "")
                               + (f" · 상세 정보 미확인 {failed}개" if failed else ""))
         except FileExistsError:
             self.note.setText("같은 이름의 파일이 있습니다. 새 파일명을 지정하세요.")
@@ -882,6 +919,9 @@ class Panel(QWidget):
 
     def confirm_selection(self, client, valid, overrides, missing, changed):
         summary = f"일치 {len(valid)}개 · 미조회 {len(missing)}개 · 정보 변경 {len(changed)}개"
+        direct = sum(t["identifier"] in valid and not t.get("paths") for t in self.receiver.tags)
+        if direct:
+            summary += f"\n일치 항목 중 {direct}개는 주소 확인 · 경로 미확인"
         self.note.setText(summary)
         box = QMessageBox(self)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -916,6 +956,7 @@ class Panel(QWidget):
         if client is not self.receiver.client or self.receiver.selected:
             return
         tag = next(t for t in self.receiver.tags if t["identifier"] == key)
+        unit = manual_unit(tag, unit)
         self.persist(added=dict(tag, metric=alias or tag["metric"], unit=unit or tag["unit"], unit_override=unit))
         self.refresh_registrations(focus_key=key)
         self.note.setText(f"{alias or tag['metric']} 태그를 등록했습니다.")
@@ -933,9 +974,10 @@ class Panel(QWidget):
             if (self.receiver.client is not client or self.receiver.selected
                     or tag["identifier"] not in self.registrations.get(self.receiver.url, {})):
                 return
-            if "unit_override" not in tag:
-                current = next(t for t in self.receiver.tags if t["identifier"] == tag["identifier"])
-                self.persist(added=dict(tag, unit_override=tag["unit"] if tag["unit"] != current["unit"] else ""))
+            current = next(t for t in self.receiver.tags if t["identifier"] == tag["identifier"])
+            unit = manual_unit(current, tag.get("unit_override", tag["unit"]))
+            if tag.get("unit_override") != unit:
+                self.persist(added=dict(tag, unit_override=unit))
         keys = set(keys).intersection(self.registrations[self.receiver.url])
         if not keys:
             return
@@ -961,7 +1003,8 @@ class Panel(QWidget):
         self.persist(removed=keys)
         self.refresh_registrations()
         self.sync_tree()
-        self.note.setText(f"직접 등록 {len(keys)}개 삭제")
+        kept = len(keys & self.chosen)
+        self.note.setText(f"직접 등록 {len(keys)}개 삭제" + (f" · 수신할 태그 목록에 {kept}개 유지" if kept else ""))
 
     def pick_file(self):
         excel = self.get("format") == EXCEL
@@ -1004,6 +1047,8 @@ class Panel(QWidget):
         usda = UsdaOutput(path) if path.suffix.lower() == ".usda" else None
         try:
             with FileLock(str(path) + ".lock", timeout=0):
+                loop = asyncio.get_running_loop()
+                deadline = loop.time()
                 while True:
                     self._wake_writer.clear()
                     stopping = self._stopping
@@ -1013,8 +1058,7 @@ class Panel(QWidget):
                         rows = self.receiver.snapshot(for_excel=True)
                         for row in rows:
                             record = self.active_manual.get(address_key(row["namespace_uri"], row["identifier"]))
-                            if record:
-                                row.update(metric=record["metric"], unit=record.get("unit_override") or row["unit"])
+                            apply_override(row, record)
                         if usda:
                             state = self._final_connection or self.receiver.state
                             await asyncio.to_thread(usda.save, self.receiver.url, state, not stopping, rows)
@@ -1023,7 +1067,7 @@ class Panel(QWidget):
                             tables = await asyncio.to_thread(save_latest, path, rows, self.definitions, preview=True)
                             saved = bool(tables)
                         if saved:
-                            self.save_status.setText(f"{path.name} 저장 완료 · {seconds:g}초 간격 · 태그 {len(rows)}개")
+                            self.save_status.setText(f"{path.name} 저장 완료 · {seconds:g}초 간격 · 값 수신 {received_count(rows):,}/{len(rows):,}")
                             stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
                             self.last_save.setText("마지막 저장 성공 (UTC)  " + stamp)
                             if not usda:
@@ -1038,8 +1082,12 @@ class Panel(QWidget):
                         break
                     if self._stopping:
                         continue
-                    with contextlib.suppress(asyncio.TimeoutError):
-                        await asyncio.wait_for(self._wake_writer.wait(), seconds)
+                    deadline = next_save(deadline, seconds, loop.time())
+                    try:
+                        await asyncio.wait_for(self._wake_writer.wait(), max(0, deadline - loop.time()))
+                        deadline = loop.time()
+                    except asyncio.TimeoutError:
+                        pass
             self.save_status.setText("파일 저장 중지")
         except Timeout:
             self.save_status.setText("다른 수신기가 이 파일에 저장 중입니다. 다른 결과 파일을 선택하세요.")
@@ -1047,6 +1095,9 @@ class Panel(QWidget):
             self.save_status.setText(f"파일 저장 중지: {exc}")
         finally:
             self.recording = None
+            self.fold.setChecked(False)
+            if self.receiver.selected:
+                self.note.setText(f"태그 {len(self.receiver.selected):,}개 수신 중 · 파일 저장 중지")
             self.update_controls()
 
     async def stop(self):
@@ -1067,6 +1118,10 @@ class Panel(QWidget):
             self.diagnostics.record(f"연결 해제  마지막 단계  {self.diagnostics.stage}")
             self.diagnostics.checkpoint()
         self.receiver.select([])
+        self.paused_samples = None
+        self.chosen.clear()
+        self.manual_selection.clear()
+        self.active_manual.clear()
         self.reset_browser()
         self.sync_tree()
         self.connection_error.hide()
@@ -1096,7 +1151,7 @@ class Panel(QWidget):
                         self.reset_browser()
                     status = {"Connected": "연결됨", "Connecting": "연결 중", "Reconnecting": "재연결 중",
                               "Disconnected": "연결 안 됨"}.get(self.receiver.state, self.receiver.state)
-                    detail = (f"수신 중 {self.receiver.subscription_count}개" if self.receiver.subscription_count
+                    detail = (f"수신 중 {self.receiver.subscription_count}개" if self.receiver.selected and self.receiver.subscription_count
                               else "구독 대기" if self.receiver.selected else "수신 대기")
                     if self.paused_samples is not None:
                         detail = "수신 중지 · 마지막 수신값 표시"

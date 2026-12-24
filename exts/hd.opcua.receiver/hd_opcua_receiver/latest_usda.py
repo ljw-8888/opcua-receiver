@@ -14,6 +14,18 @@ from asyncua.ua.ua_binary import variant_to_binary
 from pxr import Sdf
 
 FORMAT = "hd.opcua.receiver/telemetry/1"
+
+
+def received_count(rows):
+    return sum(row["connection"] == "Connected" and row["value"] is not None
+               and row["quality"].startswith("Good") for row in rows)
+
+
+def next_save(started, seconds, now):
+    """Count file writing time in the period and skip elapsed slots on overrun."""
+    return started + (int(max(0, now - started) / seconds) + 1) * seconds
+
+
 T = Sdf.ValueTypeNames
 VALUE_TYPES = {
     "Boolean": T.Bool, "SByte": T.Int, "Byte": T.UChar, "Int16": T.Int, "UInt16": T.UInt,

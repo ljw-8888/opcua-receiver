@@ -424,8 +424,9 @@ class OpcUaExtension(omni.ext.IExt):
             scope = tr("전체 태그")
         else:
             scope = " / ".join(self._group_path)
-        self._scope.text = scope + "   ·   " + tr("{n}개 중 {m}개 선택").format(n=len(keys), m=len(s.chosen.intersection(keys)))
-        self._scope.tooltip = scope
+        counts = tr("표시 {n}개 · 수신 대상 총 {m}개").format(n=len(keys), m=len(s.chosen))
+        self._scope.text = counts + "   ·   " + scope
+        self._scope.tooltip = self._scope.text
         pages = max(1, (len(keys) + PAGE_SIZE - 1) // PAGE_SIZE)
         self._page = min(max(0, self._page), pages - 1)
         self._count.text = tr("{n}개").format(n=len(keys)) + f" · {self._page + 1}/{pages}"
@@ -553,6 +554,8 @@ class OpcUaExtension(omni.ext.IExt):
         self._notice = tr("수신할 태그 {n}개").format(n=len(self.session.chosen))
 
     def _delete(self):
+        if self._marked.intersection(self.session.chosen):
+            self._notice = tr("등록 삭제 · 현재 수신 목록 유지")
         self.session.persist(remove=self._marked)
         self._marked.clear()
 
@@ -566,7 +569,8 @@ class OpcUaExtension(omni.ext.IExt):
                 if not self.editable:
                     return
                 records = load_selection(path, receiver.url)
-                valid, overrides, missing, changed = await check_selection(receiver, records)
+                valid, overrides, missing, changed = await check_selection(receiver, records, s.registered)
+                s.tags.update((t["identifier"], t) for t in receiver.tags if t["identifier"] in valid)
                 summary = tr("일치 {a}개 · 미조회 {b}개 · 변경 {c}개").format(
                     a=len(valid), b=len(missing), c=len(changed))
                 self._notice = summary
@@ -579,10 +583,12 @@ class OpcUaExtension(omni.ext.IExt):
             failed = await receiver.metadata(keys)
             tags = [s.tags[key].copy() for key in keys]
             if op == "export":
-                await asyncio.to_thread(export_catalog, path, receiver.url, tags)
+                paths = await asyncio.to_thread(export_catalog, path, receiver.url, tags)
             else:
                 await asyncio.to_thread(save_selection, path, receiver.url, tags, s.overrides.copy())
-            self._notice = f"{path.name} · " + tr("{n}개").format(n=len(keys))
+            count = (tr("태그 {n}개 · 경로 {m}개").format(n=len(keys), m=paths) if op == "export"
+                     else tr("{n}개").format(n=len(keys)))
+            self._notice = f"{path.name} · " + count
             if failed:
                 self._notice += " · " + tr("조회할 수 없는 항목 {n}개").format(n=failed)
         except FileExistsError:

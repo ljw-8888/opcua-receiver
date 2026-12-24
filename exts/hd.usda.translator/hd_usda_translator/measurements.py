@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .telemetry import publication_status
-from .mapping import duplicate_fields
+from .mapping import duplicate_fields, unit_conflict
 
 
 _RULES_PATH = Path(__file__).resolve().parents[1] / "data" / "tags.json"
@@ -48,6 +48,8 @@ def current_reading(sample, status, number_format):
     if sample is None:
         return None, "", "No tag"
     value, unit = sample.value, sample.unit
+    if unit_conflict(sample):
+        return None, sample.server_unit, "Check unit"
     if status != "Live":
         return None, unit, status
     if sample.state != "Current":
@@ -97,12 +99,16 @@ def _readings(snapshot, status, rules=None):
         rule = rules.get(address) if rules is not None else None
         if rule is None:
             row = parse_measurement(snapshot, (uri, identifier), status)
-            if rules is not None and not row.target:
+            if not row.target and row.status != "Check unit":
                 row = replace(row, value=None, status="Unmapped")
             yield row
             continue
         fmt = "percent" if rule.unit == "%" and sample.unit.casefold() in ("fraction", "percent") else "raw"
-        if not rule.matches(sample):
+        if unit_conflict(sample):
+            value, state = None, "Check unit"
+        elif sample.state == "Waiting":
+            value, state = None, "Waiting"
+        elif not rule.matches(sample):
             value, state = None, "Mapping changed"
         else:
             value, _, state = current_reading(sample, status, fmt)

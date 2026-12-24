@@ -10,10 +10,10 @@ from tempfile import TemporaryDirectory
 FORMAT = "opcua.tag-map/1"
 
 
-def signature(sample):
+def signature(sample, paths=None):
     """Display aliases and route order may change without changing address identity."""
     routes = sorted([[n.namespace_uri, n.identifier, n.browse_uri, n.browse_name, n.kind]
-                     for n in path] for path in sample.paths)
+                     for n in path] for path in (sample.paths if paths is None else paths))
     fields = [routes, sample.browse_uri, sample.browse_name, sample.data_type,
               sample.server_unit, sample.unit]
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
@@ -26,16 +26,34 @@ class Rule:
     unit: str
     description: str
     signature: str
+    route_signatures: tuple[str, ...] = ()
 
     @property
     def output(self):
         return self.target, self.quantity
 
     def matches(self, sample):
-        return self.signature == signature(sample) and compatible(sample, self.unit)
+        if not compatible(sample, self.unit):
+            return False
+        if self.signature == signature(sample):
+            return True
+        # Browsing a wider branch can reveal further paths to the same variable.
+        # Every previously verified route must still exist, including its metadata.
+        # A legacy single-route signature already includes the original route.
+        if len(sample.paths) <= max(1, len(self.route_signatures)):
+            return False
+        current = {signature(sample, (p,)) for p in sample.paths}
+        return set(self.route_signatures or (self.signature,)) <= current
+
+
+def unit_conflict(sample):
+    return (sample.quality == "UnitMismatch" or
+            bool(sample.server_unit.strip() and sample.server_unit.strip() != sample.unit.strip()))
 
 
 def compatible(sample, unit):
+    if unit_conflict(sample):
+        return False
     source = sample.unit.strip()
     return not source or source == unit or (source.casefold() in ("fraction", "percent") and unit == "%")
 
@@ -44,10 +62,13 @@ def make_rule(sample, target, quantity, unit="", description=""):
     target, quantity, unit, description = (v.strip() for v in (target, quantity, unit, description))
     if not target or not quantity:
         raise ValueError("대상과 측정 항목을 모두 입력하세요.")
+    if unit_conflict(sample):
+        raise ValueError("서버 단위와 수신기 단위가 다릅니다. 수신기에서 단위를 확인하세요.")
     unit = unit or sample.unit.strip()
     if not compatible(sample, unit):
         raise ValueError(f"수신 단위가 {sample.unit}입니다. 단위 변경으로 값이 환산되지는 않습니다.")
-    return Rule(target, quantity, unit, description, signature(sample))
+    routes = tuple(sorted(signature(sample, (p,)) for p in sample.paths)) if len(sample.paths) > 1 else ()
+    return Rule(target, quantity, unit, description, signature(sample), routes)
 
 
 def validate(source, rules):
@@ -55,7 +76,8 @@ def validate(source, rules):
     for (endpoint, uri, node), rule in rules.items():
         if not all(isinstance(v, str) and v.strip() for v in (endpoint, uri, node)) or source != endpoint:
             raise ValueError("매핑 설정의 서버 주소가 다르거나 태그 주소가 비어 있습니다.")
-        if (not all(isinstance(v, str) for v in vars(rule).values()) or not rule.target.strip()
+        if (not all(isinstance(v, str) for v in (rule.target, rule.quantity, rule.unit, rule.description, rule.signature))
+                or any(not isinstance(v, str) or len(v) != 64 for v in rule.route_signatures) or not rule.target.strip()
                 or not rule.quantity.strip() or len(rule.signature) != 64):
             raise ValueError("매핑 설정에 잘못된 항목이 있습니다.")
         if rule.output in outputs:
@@ -92,7 +114,11 @@ def load_rules(path, source):
             key = (source, row["namespace_uri"], row["identifier"])
             if key in rules:
                 raise ValueError("같은 태그 주소가 두 번 등록되어 있습니다.")
-            rules[key] = Rule(**{field: row[field] for field in Rule.__annotations__})
+            routes = row.get("route_signatures", [])
+            if not isinstance(routes, list):
+                raise ValueError("매핑 설정의 경로 정보가 올바르지 않습니다.")
+            rules[key] = Rule(row["target"], row["quantity"], row["unit"], row["description"],
+                              row["signature"], tuple(routes))
         except (TypeError, KeyError) as exc:
             raise ValueError("매핑 설정에 잘못된 행이 있습니다.") from exc
     validate(source, rules)

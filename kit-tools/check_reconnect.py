@@ -42,7 +42,8 @@ async def make_server(endpoint, *, restarted):
     values = (200, 775, 11) if restarted else (2.0, 7.75, 1.0)
     for name, value in zip(("Pressure", "Flow", "Manual"), values):
         node = await folder.add_variable(ua.NodeId(name, ns), name, value)
-        await node.add_property(ns, "Unit", "kPa" if restarted else "bar")
+        if name != "Manual":
+            await node.add_property(ns, "Unit", "kPa" if restarted else "bar")
     return server, ns
 
 
@@ -145,6 +146,12 @@ async def exercise(directory, suffix):
             session.connect(endpoint, {})
             await wait_for(lambda: pressure in session.catalog)
             session.choose([pressure], True)
+            try:
+                await session.register("s=Pressure", URI, "Pressure", "kPa")
+            except ValueError as exc:
+                assert "bar" in str(exc)
+            else:
+                raise AssertionError("The server unit was overwritten")
             for name, unit in (("Flow", ""), ("Manual", "operator-unit")):
                 key = await session.register("s=" + name, URI, name, unit)
                 await session.include_registered([key])

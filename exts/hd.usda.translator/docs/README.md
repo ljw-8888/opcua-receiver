@@ -6,7 +6,7 @@ OPC UA 수신기의 USDA를 읽어 태그별 대상·항목·값·단위를 제�
 
 설비별 코드에 대상과 측정 항목을 지정하려면 [Windows용 Translator 매핑 가이드](../../../translator/README.md)를 참고한다. Kit에서 **Open USDA...**로 수신 파일을 열고 **Load JSON...**으로 같은 서버의 매핑 설정을 선택한다. **Clear**로 기본 해석을 복원한다. 파일을 바꾸면 설정을 다시 불러온다.
 
-매핑 설정을 사용하는 동안 미지정 코드는 `Unmapped`, 원본 경로나 자료형·단위 변경은 `Mapping changed`, 대상과 측정 항목 중복은 `Duplicate`로 표시한다. 이때 해당 값은 `None`이다. `Review`는 이런 행의 수, `Absent`는 현재 파일에 없는 설정 항목 수다.
+기본 규칙과 매핑 설정으로 해석할 수 없는 코드는 설정을 불러오기 전에도 `Unmapped`로 표시한다. 기존 경로가 빠지거나 자료형·단위가 달라지면 `Mapping changed`, 서버 단위와 수신기 단위가 다르면 `Check unit`, 매핑한 대상과 항목이 겹치면 `Duplicate`다. 이때 변환값은 `None`이다. 같은 태그에 경로만 추가된 경우 기존 매핑을 유지한다. `Absent`는 현재 파일에 없는 설정 항목 수다.
 
 1. 수신기와 같은 Kit 앱에서 **Live USDA Translator**를 켠다. 처음 설치한다면 두 확장이 들어 있는 저장소를 받아 [Kit 확장 등록 순서](../../../README.md#omniverse-kit에서-시작하기)를 따른다.
 2. **Window → Live USDA Translator**를 열고 `Open USDA...` 버튼으로 수신기가 로컬 디스크에 저장 중인 USDA를 고른다. 빈 씬에서도 뷰포트가 열려 있으면 배지가 뜬다. 기본 항목은 Stream 1의 압력, 온도, 유속, 액체·기체 분율이다.

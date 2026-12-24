@@ -126,7 +126,8 @@ async def check_failures(directory):
         panel.set_field("endpoint", endpoint + "/private-path")
         panel.connect()
         await until(lambda: log.failure)
-        assert stage in log.failure and code in log.failure, log.text()
+        codes = (code,) if isinstance(code, str) else code
+        assert stage in log.failure and any(c in log.failure for c in codes), log.text()
         await panel.disconnect()
         path = directory / "export.txt"
         panel.save_diagnostics(path)
@@ -143,8 +144,11 @@ async def check_failures(directory):
         async with await asyncio.start_server(silence, "127.0.0.1", 0) as listener:
             await check(f"opc.tcp://127.0.0.1:{listener.sockets[0].getsockname()[1]}", HELLO, "TimeoutError")
             assert "TCP 연결 성공" in log.text()
+        with patch("asyncua.Client.connect_socket", side_effect=ConnectionRefusedError()):
+            await check(endpoint, TCP, "ConnectionRefusedError")
+        # A closed port can also silently drop the connection attempt.
+        await check(endpoint, TCP, ("ConnectionRefusedError", "TimeoutError"))
         log.timeout = 15
-        await check(endpoint, TCP, "ConnectionRefusedError")
         instance = await server(endpoint + "/private-path", "bar", 1.0)
         instance.set_identity_tokens([ua.UserNameIdentityToken])
         async with instance:
