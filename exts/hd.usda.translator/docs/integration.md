@@ -48,7 +48,7 @@ async def update_labels(labels, key_for=lambda m: (m.target, m.quantity)):
 
 확장의 `on_startup()`에서 라벨을 만든 뒤 `self.task = asyncio.ensure_future(update_labels(labels))`로 시작한다. `on_shutdown()`에서는 `self.task.cancel()`로 끝낸다.
 
-실측과 시뮬레이션이 모두 `Stream 1 / Pressure`로 들어오면 예제는 해당 자리에 **태그 중복**을 표시한다. 어느 태그가 실측인지 현장 정의서에서 확인한 뒤, 두 라벨을 각각 `(namespace_uri, identifier)`로 등록하고 `update_labels(labels, key_for=lambda m: (m.namespace_uri, m.identifier))`로 호출한다.
+실측과 시뮬레이션이 모두 `Stream 1 / Pressure`로 들어오면 두 행 모두 `Duplicate`가 되고 값은 `None`이다. 그래픽 확장에서 두 값을 함께 쓰려면 원본 경로와 Namespace URI를 확인하고, 매핑에서 대상을 `Stream 1 실측`과 `Stream 1 시뮬레이션`처럼 구분한다. 새 설정을 불러오면 각 행에서 값을 받을 수 있다. 배지에서 특정 출처를 선택해도 다른 확장으로 전달하는 매핑은 바뀌지 않는다.
 
 ## 반환값
 
@@ -58,6 +58,7 @@ async def update_labels(labels, key_for=lambda m: (m.target, m.quantity)):
 |---|---|
 | 정상 수신 | 읽기 전용 튜플에 태그마다 `Measurement` 한 건이 들어 있다. 숫자 `0`도 유효한 값이다. |
 | 다음 갱신 전 | 같은 한 회분을 다시 받는다. 반환 순서에 의존하지 말고 대상과 항목으로 매칭한다. |
+| 수신 도중 서버 단위 변경 | 기존 매핑과 달라지면 `Mapping changed`, 자동 해석 중 단위가 바뀌면 `Check unit`이 된다. 두 경우 모두 값은 `None`이다. |
 | 수신기가 저장 종료 / 연결 끊김 / 품질 이상 | 해당 행의 `value`는 `None`이며 `status`로 이유를 확인한다. 파일의 발행 시각이 제한 시간을 넘으면 `No update`다. |
 | 파일 선택 전 / 경로 변경 직후 / 읽기 실패 / Translator에서 **Stop** | 빈 튜플 `()`을 받는다. 이전 값을 화면에서 현재값으로 유지하지 않는다. |
 

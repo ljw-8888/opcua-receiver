@@ -13,6 +13,10 @@ def address_key(uri, local_id):
     return json.dumps([uri, local_id], ensure_ascii=False)
 
 
+def identity(info):
+    return info["namespace_uri"], info["identifier"]
+
+
 def matches(tag, query, alias=""):
     common = " ".join((alias, tag["metric"], tag["node_id"], tag["namespace_uri"],
                        tag.get("browse_name", ""))).casefold()
@@ -153,7 +157,15 @@ class Catalog:
         info = self.info.get(node)
         return {key for key in self.keys if any(info in path[:-1] for path in self.by_key[key]["paths"])}
 
-    async def scan(self, start=ROOT_NODE, *, recursive=False, progress=None):
+    def browsed_groups(self, selection=None):
+        """Remember only expanded groups, never session-local namespace indexes."""
+        if selection:
+            return {identity(part) for tag in self.tags if tag["identifier"] in selection
+                    for path in tag.get("paths", ()) for part in path[:-1]}
+        return {identity(self.info[node]) for node, children in self.children.items()
+                if node not in self.variables or children}
+
+    async def scan(self, start=ROOT_NODE, *, recursive=False, progress=None, revisit=None):
         if start not in self.info:
             raise ValueError("Select a server group first")
         self.by_key = known = {t["identifier"]: t for t in self.tags}
@@ -179,7 +191,7 @@ class Catalog:
                     pending_keys.update(self.variables[a] for a in self.children[parent] if a in self.variables)
                     if recursive:
                         for child in self.children[parent]:
-                            if child not in seen:
+                            if child not in seen and (revisit is None or identity(self.info[child]) in revisit):
                                 queue.append(child)
                                 seen.add(child)
                 if progress:

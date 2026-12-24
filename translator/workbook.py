@@ -122,7 +122,7 @@ def read_template(path, snapshot, rules):
     entries, issues, seen, lines = {}, [], set(), {}
     try:
         if "태그 매핑" not in book.sheetnames:
-            raise ValueError("‘Excel 양식 저장’으로 만든 파일을 선택하세요.")
+            raise ValueError("‘매핑 양식 저장’으로 만든 파일을 선택하세요.")
         sheet = book["태그 매핑"]
         rows = sheet.iter_rows(max_col=len(HEADERS))
         if tuple(c.value for c in next(rows, ())) != HEADERS:

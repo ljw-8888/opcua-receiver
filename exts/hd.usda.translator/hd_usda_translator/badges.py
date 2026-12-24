@@ -25,7 +25,8 @@ class BadgeField:
         if self.source_tag:
             for m in matches:
                 if (m.namespace_uri, m.identifier) == self.source_tag:
-                    return m, ""
+                    from .measurements import explicit_source
+                    return explicit_source(m, self.source_tag), ""
             return None, "No tag"
         if len(matches) == 1:
             return matches[0], ""

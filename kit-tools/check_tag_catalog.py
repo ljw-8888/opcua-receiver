@@ -8,6 +8,7 @@ import tempfile
 from types import ModuleType
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "opcua-test"))
@@ -21,6 +22,7 @@ import receiver_gui as gui
 from check_output import until
 from tag_files import check_selection, load_selection, manual_unit, save_selection
 from latest_excel import save_latest
+from latest_usda import UsdaOutput
 
 # Load the real Kit session without importing omni.ui outside a running Kit app.
 EXTS = Path(__file__).resolve().parents[1] / "exts"
@@ -29,7 +31,7 @@ pkg.__path__ = [str(EXTS / "hd.opcua.receiver" / "hd_opcua_receiver")]
 sys.modules[pkg.__name__] = pkg
 from receiver_test_package.session import Session
 sys.path.insert(0, str(EXTS / "hd.usda.translator"))
-from hd_usda_translator.telemetry import read_snapshot
+from hd_usda_translator.telemetry import SnapshotFile, read_snapshot
 
 URI = "urn:catalog:fixture"
 
@@ -79,6 +81,41 @@ async def kit_session(directory, endpoint, records, expected):
         assert not session.receiver.selected
     finally:
         await session.disconnect()
+
+
+def check_final_write(directory, endpoint, rows):
+    path = directory / "locked.usda"
+    writer = UsdaOutput(path, period=15)
+    watch = SnapshotFile(path)
+    writer.save(endpoint, "Connected", True, rows)
+    assert watch.read().period_seconds == 15 and watch.read().publishing
+    replace_file = os.replace
+    attempts = 0
+
+    def busy_once(src, dest):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("busy")
+        replace_file(src, dest)
+
+    with patch("latest_usda.os.replace", side_effect=busy_once):
+        writer.save(endpoint, "Connected", False, rows)
+    assert attempts == 2 and not watch.read().publishing and not writer.marker.exists()
+    writer.save(endpoint, "Connected", True, rows)
+    assert watch.read().publishing
+    with patch("latest_usda.os.replace", side_effect=PermissionError("busy")):
+        try:
+            writer.save(endpoint, "Connected", False, rows)
+        except OSError:
+            assert writer.marker.exists() and not watch.read().publishing
+        else:
+            raise AssertionError("Writer reported success for a locked file")
+    marker = writer.marker.read_bytes()
+    writer.save(endpoint, "Connected", True, rows)
+    assert watch.read().publishing and not writer.marker.exists()
+    writer.marker.write_bytes(marker)
+    assert watch.read().publishing  # A marker from an older publication must not stop this one.
 
 
 async def exercise(directory, count):
@@ -230,6 +267,23 @@ async def exercise(directory, count):
                 assert "공정 A" in dict(zip(header, first_row))["서버 경로"]
             await panel.pause_receiving()
             await kit_session(directory, endpoint, load_selection(sel, endpoint), panel.chosen)
+            check_final_write(directory, endpoint, rows[:1])
+            panel.start()
+            await until(lambda: panel.receiver.samples.get(shared, {}).get("value") == 1000)
+            node = server.get_node(ua.NodeId(30000, ns))
+            prop, = await node.get_properties()
+            await prop.write_value("kPa")
+            await node.write_value(725.0)
+
+            def correct_unit():
+                s = read_snapshot(snapshot).tags[(endpoint, URI, "i=30000")]
+                if s.value != 725:
+                    return False
+                assert s.unit == s.server_unit == "kPa" and s.unit_changed
+                return True
+
+            await until(correct_unit)
+            await panel.pause_receiving()
             print(f"PASS: {len(values)} tags, {count * 4} changed, {len(routes)} paths for one shared tag,"
                   f" {snapshot.stat().st_size} bytes")
         finally:

@@ -15,7 +15,7 @@ from . import language
 from .language import tr
 from .receiver import SECURITY_MODES
 from .session import ROOT_NODE, SAVED_FIELDS, Session
-from .tag_catalog import matches, path_label
+from .tag_catalog import identity, matches, path_label
 from .tag_files import check_selection, export_catalog, load_selection, save_selection
 
 _active = None
@@ -86,6 +86,7 @@ class OpcUaExtension(omni.ext.IExt):
         self._preview_page = 0
         self._tab = 0
         self._group = "all"
+        self._group_route = ()
         self._recursive = ui.SimpleBoolModel(True)
         self._recursive.add_value_changed_fn(self._search_changed)
         self._pending_list = None
@@ -301,6 +302,7 @@ class OpcUaExtension(omni.ext.IExt):
         self.session.connect(opts["endpoint"], security)
         self._pending_list = None
         self._group = "all"
+        self._group_route = ()
         self._group_path = ()
         self._expanded = {ROOT_NODE}
         self._marked.clear()
@@ -324,7 +326,7 @@ class OpcUaExtension(omni.ext.IExt):
     def _build_browser(self):
         s = self.session
         with ui.VStack(spacing=0, height=0):
-            for key, label in (("all", f"{tr('전체 태그')} ({len(s.catalog)})"),
+            for key, label in (("all", f"{tr('조회한 태그')} ({len(s.catalog)})"),
                                ("chosen", f"{tr('수신할 태그 목록')} ({len(s.chosen)})")):
                 ui.Button(label, height=27, name="active" if key == self._group else "",
                           clicked_fn=partial(self._select_group, key))
@@ -360,7 +362,7 @@ class OpcUaExtension(omni.ext.IExt):
             else:
                 ui.Spacer(width=28)
             ui.Button(name, name="currentGroup" if selected else "group", tooltip=lineage,
-                      clicked_fn=partial(self._select_group, node, path))
+                      clicked_fn=partial(self._select_group, node, path, ancestors))
         if expanded:
             for i, (child, label) in enumerate(children):
                 self._draw_group(child, label, (*ancestors, node), path, (*last_siblings, i == len(children) - 1))
@@ -369,8 +371,11 @@ class OpcUaExtension(omni.ext.IExt):
         self._expanded.symmetric_difference_update([node])
         self._browser.rebuild()
 
-    def _select_group(self, node, path=()):
+    def _select_group(self, node, path=(), ancestors=()):
         self._group = node
+        catalog = self.session.receiver.catalog
+        self._group_route = (tuple(identity(catalog.info[a]) for a in (*ancestors, node))
+                             if catalog and node in catalog.info else ())
         self._group_path = path
         self._expanded.add(node)
         self._page = 0
@@ -421,7 +426,7 @@ class OpcUaExtension(omni.ext.IExt):
         if self._tab == 2 or self._group == "chosen":
             scope = tr("수신할 태그 목록")
         elif self._group == "all":
-            scope = tr("전체 태그")
+            scope = tr("조회한 태그")
         else:
             scope = " / ".join(self._group_path)
         counts = tr("표시 {n}개 · 수신 대상 총 {m}개").format(n=len(keys), m=len(s.chosen))
@@ -467,7 +472,10 @@ class OpcUaExtension(omni.ext.IExt):
             value = f"{raw:.7g}" if isinstance(raw, float) else ("" if raw is None else str(raw))
             stamp = sample.get("received_at", "").replace("T", " ").removesuffix("+00:00")
             tag = s.tags.get(key, {})
-            unit = s.display_unit(key, sample.get("unit", tag.get("unit", "")))
+            source = sample.get("unit", tag.get("unit", ""))
+            unit = s.display_unit(key, source)
+            if source and unit != source:
+                value = ""
             for widget, text in zip(widgets, (value, unit, sample.get("quality", ""), stamp)):
                 if widget.text != text:
                     widget.text = text
@@ -708,11 +716,27 @@ class OpcUaExtension(omni.ext.IExt):
         self._preview_page += delta
         self._preview.frame.rebuild()
 
+    def _restore_group(self, catalog):
+        node, path = ROOT_NODE, ("Objects",)
+        self._expanded = {ROOT_NODE}
+        for target in self._group_route[1:]:
+            for child, name in catalog.groups.get(node, ()):
+                if identity(catalog.info[child]) == target and child in catalog.children:
+                    node, path = child, (*path, name)
+                    self._expanded.add(node)
+                    break
+            else:
+                self._group, self._group_path = "chosen", ()
+                return
+        self._group, self._group_path = node, path
+
     async def _loop(self):
         while True:
             await asyncio.sleep(.25)
             s = self.session
-            s.update_client()
+            if s.update_client() and s.receiver.catalog and self._group_route:
+                # Indexes in NodeIds can change when the server restarts.
+                self._restore_group(s.receiver.catalog)
             if self._pending_list and (s.receiver.client is not self._pending_list[0] or s.scanning or not self.editable):
                 self._pending_list = None
                 self._content.rebuild()
@@ -738,7 +762,9 @@ class OpcUaExtension(omni.ext.IExt):
             elif s.paused:
                 detail = tr("수신 중지 · 마지막 수신값 표시")
             self._status.text = f"{state} · {detail}"
-            if receiver.error and receiver.state != "Connected":
+            if receiver.restoring:
+                self._note.text = tr("태그 경로 확인 중")
+            elif receiver.error and receiver.state != "Connected":
                 self._note.text = receiver.error + " · " + tr("주소나 인증 설정을 바꾸려면 연결을 해제하세요.")
             elif s.scanning:
                 self._note.text = tr("서버 태그 조회 중 · {n}개 발견").format(n=s.found)

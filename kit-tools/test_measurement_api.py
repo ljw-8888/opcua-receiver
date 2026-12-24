@@ -90,6 +90,7 @@ class MeasurementApiTests(unittest.TestCase):
             for uri, n in [("urn:plant", 0), ("urn:sim", 7), ("urn:other", 4)]
         }
         _publish(replace(self.snapshot, tags=tags), "Live")
+        self.assertEqual([(m.status, m.value) for m in get_latest_measurements()], [("Duplicate", None)] * 3)
         badge = ScreenBadge.__new__(ScreenBadge)
         badge.lines = [SimpleNamespace(text=""), SimpleNamespace(text="")]
         badge.status = SimpleNamespace(text="")

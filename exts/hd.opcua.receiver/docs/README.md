@@ -28,7 +28,9 @@ Kit을 실행할 PC에서 저장소를 복제하고, 같은 Kit 앱에 **OPC UA 
 
 **하위 포함**을 켜면 선택한 그룹 아래의 모든 설비에서 태그를 찾는다. 끄면 바로 아래의 태그만 보인다. **수신 태그 검색**에서 경로·표시명·BrowseName·Namespace URI·NodeId를 검색할 수 있다. 예를 들어 `EQ_002 A001`은 두 단어를 모두 포함하는 항목을 찾는다. 서버 경로에 마우스를 올리면 전체 경로를 확인할 수 있다.
 
-**전체 선택**은 현재 검색 결과를 다른 페이지까지 모두 선택한다. **전체 선택 해제**도 같은 범위에 적용된다. **조회 중지**를 누르면 지금까지 찾은 태그만 표시된다. **다시 조회**는 선택한 그룹과 그 아래를 다시 읽는다. 서버 전체에서 찾을 때는 왼쪽의 **전체 태그**를 누른다.
+**전체 선택**은 현재 검색 결과를 다른 페이지까지 모두 선택한다. **전체 선택 해제**도 같은 범위에 적용된다. **조회 중지**를 누르면 지금까지 찾은 태그만 표시된다. **다시 조회**는 선택한 그룹과 그 아래를 다시 읽는다.
+
+수신 중 서버에 자동으로 재연결하면 수신 대상까지의 경로를 먼저 복원한다. 다른 설비까지 찾으려면 **조회한 태그 → 다시 조회**를 누른다.
 
 **목록 내보내기**는 현재 검색 결과와 경로 상세를 새 Excel 파일에 기록한다. **선택 저장**은 수신할 태그 목록을 새 JSON 파일에 저장한다. 데스크톱에서 저장한 목록도 쓸 수 있다. 같은 서버에서 태그를 조회하고 **선택 불러오기**를 누른 뒤, 일치·미조회·변경 건수를 확인한다. **목록에 추가**를 누르면 일치한 항목만 기존 선택에 추가된다.
 
@@ -67,7 +69,8 @@ Excel과 USDA 사이를 바꿀 때는 **파일 저장 중지**를 누르고 형�
 | Prim | Custom attribute | 의미 |
 |---|---|---|
 | `/Telemetry` | `opcua:source`, `opcua:connection` | Endpoint URL과 현재 연결 상태(`Connected`, `Reconnecting`, `Connecting`, `Disconnected`) |
-| `/Telemetry` | `opcua:publishing`, `opcua:publishedAt` | 저장 중 여부와 파일을 마지막으로 갱신한 시각(UTC) |
+| `/Telemetry` | `opcua:publishing`, `opcua:publishedAt`, `opcua:periodSeconds` | 저장 중 여부, 마지막 저장 시각(UTC), 저장 주기(초) |
+| 태그 | `opcua:unitChanged` | 현재 서버 단위가 구독 시작 시점과 다르면 `true`로 기록 |
 | `/Telemetry/Tags`의 자식 하나 | `opcua:namespaceUri`, `opcua:identifier`, `opcua:displayName` | Namespace URI, 인덱스를 제외한 NodeId(예: `s=Stream/1/Pressure`), 표시명 |
 | 같은 태그 | `opcua:dataType`, `opcua:valueType`, `opcua:value`, `opcua:unit` | 서버가 선언한 OPC UA 자료형, 수신한 Variant 자료형, 값, 표시 단위. 수동 단위 설정이 있으면 그 단위를 쓴다. |
 | 같은 태그 | `opcua:browsePaths` | 조회한 경로들을 담은 JSON 문자열. 각 경로는 Objects부터 태그까지 순서대로 담은 배열이다. 경로를 확인하지 못한 직접 등록 태그는 `[]`다. |

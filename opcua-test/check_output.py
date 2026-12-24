@@ -32,8 +32,12 @@ async def server(endpoint, unit, value):
     if unit == "kPa":
         await instance.register_namespace("urn:test:extra")
     ns = await instance.register_namespace(URI)
-    node = await instance.nodes.objects.add_variable(ua.NodeId("Pressure", ns), "Pressure", value)
+    area = await instance.nodes.objects.add_folder(ua.NodeId("A", ns), "Area A")
+    machine = await area.add_object(ua.NodeId("Machine", ns), "EQ_01")
+    node = await machine.add_variable(ua.NodeId("Pressure", ns), "Pressure", value)
     await node.add_property(ns, "Unit", unit)
+    extra = await instance.nodes.objects.add_folder(ua.NodeId("B", ns), "Area B")
+    await extra.add_variable(ua.NodeId("Other", ns), "Pressure", 0.0)
     return instance
 
 
@@ -63,7 +67,17 @@ async def exercise(directory):
             panel.set_field("endpoint", endpoint)
             panel.connect()
             await until(lambda: panel.receiver.state == "Connected")
+            panel.reset_browser()
+            await panel.browse_task
+            root = panel.groups.topLevelItem(0)
+            area = next(root.child(n) for n in range(root.childCount()) if root.child(n).text(0) == "Area A")
+            panel.groups.setCurrentItem(area)
+            await panel.browse_task
+            panel.scan_branch()
+            await panel.browse_task
+            panel.search.setText("EQ_01 Pressure")
             panel.chosen.add(await panel.receiver.add_node("s=Pressure", URI))
+            assert panel.displayed_keys() == panel.chosen
             panel.set_field("format", gui.USDA)
             assert panel.get(panel.period_key) == "1" and panel.preview_button.isHidden()
             panel.set_field(panel.file_key, str(path))
@@ -75,13 +89,20 @@ async def exercise(directory):
                 assert f"{stage} 성공" in trace, trace
             assert "첫 데이터 수신" in trace
             before = sample(path)
+            assert before["opcua:periodSeconds"] == 0.25
             assert before["opcua:unit"] == "bar" and before["opcua:sampleState"] == "Current"
         await until(lambda: sample(path).get("opcua:connection") == "Reconnecting")
+        panel.reset_browser()
         old = sample(path)
         assert old["opcua:sampleState"] == "Stale" and old["opcua:value"] == 2.0
         assert old["opcua:receivedAt"] == before["opcua:receivedAt"]
         async with second:
             await until(lambda: sample(path).get("opcua:value") == 200)
+            panel.reset_browser()
+            assert panel.search.text() == "EQ_01 Pressure"
+            assert panel.groups.currentItem().text(0) == "Area A"
+            assert panel.displayed_keys() == panel.chosen == panel.receiver.catalog.keys
+            assert gui.address_key(URI, "s=Other") not in panel.receiver.catalog.keys
             assert panel.diagnostics.attempt >= 2 and not panel.diagnostics.failure
             new = sample(path)
             assert (new["opcua:unit"], new["opcua:dataType"], new["opcua:sampleState"]) == ("kPa", "Int64", "Current")

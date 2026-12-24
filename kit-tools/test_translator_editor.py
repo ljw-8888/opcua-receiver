@@ -56,6 +56,50 @@ class EditorTests(unittest.TestCase):
         changed = replace(self.sample, state="Current", quality="BadNoCommunication")
         self.assertIsNone(translate(replace(self.data, tags={self.key: changed}), "Live", rules)[0].value)
 
+    def test_timeout_accounts_for_save_interval_and_legacy_layers(self):
+        now = datetime.now(timezone.utc)
+        slow = replace(self.data, publishing=True, connection="Connected", period_seconds=15,
+                       published_at=now - timedelta(seconds=14))
+        self.assertEqual(publication_status(slow, 10), "Live")
+        self.assertEqual(publication_status(replace(slow, period_seconds=0), 10), "No update")
+        expired = replace(slow, published_at=now - timedelta(seconds=31))
+        self.assertEqual(publication_status(expired, 10), "No update")
+        self.assertEqual(publication_status(expired, 40), "Live")
+        self.assertEqual(publication_status(replace(slow, publishing=False), 10), "Stopped")
+
+    def test_unit_change_waits_for_review(self):
+        key = (*self.key[:2], "s=Stream/1/Pressure")
+        new = replace(self.sample, value=725.0, unit="kPa", server_unit="kPa", unit_changed=True, state="Current")
+        snapshot = replace(self.data, tags={key: new})
+        for rules, status in ((None, "Check unit"), ({}, "Check unit"), ({key: self.rule}, "Mapping changed")):
+            m, = translate(snapshot, "Live", rules)
+            self.assertEqual((m.status, m.value), (status, None))
+        reviewed = make_rule(new, "Stream 1", "Pressure", "kPa")
+        m, = translate(snapshot, "Live", {key: reviewed})
+        self.assertEqual((m.value, m.unit), (725, "kPa"))
+
+    def test_excel_does_not_block_unrelated_rows_when_defaults_collide(self):
+        tags = {self.key: self.sample}
+        for uri in ("urn:simulation", "urn:field"):
+            tags[self.data.source, uri, "s=Stream/1/Pressure"] = replace(self.sample, paths=())
+        snap = replace(self.data, tags=tags)
+        editor = gui.Translator()
+        self.addCleanup(editor.pool.shutdown)
+        editor.refresh(snap)
+        xlsx = self.path / "area.xlsx"
+        rule = make_rule(self.sample, "Tank A", "Level", self.sample.unit)
+        template(xlsx, snap, {self.key: rule})
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(xlsx), "")), \
+             patch.object(editor, "ask", return_value=True) as ask:
+            editor.import_excel()
+        self.assertEqual(editor.rules, {self.key: rule})
+        for part in (self.sample.path_text, *self.key[1:], "Tank A / Level"):
+            self.assertIn(part, ask.call_args.args[-1])
+        with self.assertRaises(ValueError):
+            editor.check_import(self.rules, self.rules)
+        editor.dirty = False
+        editor.close()
+
     def test_extra_routes_and_real_metadata_changes(self):
         sample = replace(self.sample, state="Current")
         route, = sample.paths

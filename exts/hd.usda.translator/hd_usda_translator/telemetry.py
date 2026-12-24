@@ -1,6 +1,6 @@
 """Read the standalone OPC UA receiver layer. Requires only OpenUSD."""
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,6 +68,7 @@ class Sample:
     server_name: str = ""
     server_unit: str = ""
     browse_uri: str = ""
+    unit_changed: bool = False
 
     @property
     def path_text(self):
@@ -81,12 +82,22 @@ class Snapshot:
     publishing: bool
     published_at: datetime
     tags: dict
+    period_seconds: float = 0
 
 
 def read_snapshot(path):
     """Read one complete publication independently of any open scene or layer cache."""
     layer = Sdf.Layer.OpenAsAnonymous(str(path))
-    return parse_layer(layer)
+    snapshot = parse_layer(layer)
+    if snapshot.publishing:
+        try:
+            with Path(str(path) + ".opcua-stop").open("rb") as marker:
+                stamp = snapshot.published_at.isoformat(timespec="milliseconds")
+                if marker.read(128) == (FORMAT + " " + stamp).encode("ascii"):
+                    return replace(snapshot, publishing=False)
+        except FileNotFoundError:
+            pass
+    return snapshot
 
 
 def parse_layer(layer):
@@ -116,8 +127,12 @@ def parse_layer(layer):
                            _attr(tag, "valueType") or "", _attr(tag, "sourceTimestamp") or "",
                            str(tag.path), _paths(_attr(tag, "browsePaths"), (uri, identifier)),
                            _attr(tag, "browseName") or "", _attr(tag, "serverDisplayName") or "",
-                           _attr(tag, "serverUnit") or "", _attr(tag, "browseNamespaceUri") or "")
-    return Snapshot(source, connection, publishing, published, tags)
+                           _attr(tag, "serverUnit") or "", _attr(tag, "browseNamespaceUri") or "",
+                           _attr(tag, "unitChanged") is True)
+    period = _attr(root, "periodSeconds")
+    if period is not None and (type(period) not in (float, int) or not 0.2 <= period <= 3600):
+        raise ValueError("Invalid telemetry period.")
+    return Snapshot(source, connection, publishing, published, tags, period or 0)
 
 
 def publication_status(snapshot, timeout):
@@ -129,7 +144,7 @@ def publication_status(snapshot, timeout):
     age = (datetime.now(timezone.utc) - snapshot.published_at).total_seconds()
     if age < -timeout:
         return "Clock skew"
-    return "No update" if age > timeout else "Live"
+    return "No update" if age > max(timeout, 2 * snapshot.period_seconds) else "Live"
 
 
 class SnapshotFile:
@@ -142,6 +157,11 @@ class SnapshotFile:
     def read(self):
         st = self.path.stat()
         version = st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
+        try:
+            marker = Path(str(self.path) + ".opcua-stop").stat()
+            version += (marker.st_ino, marker.st_mtime_ns, marker.st_size)
+        except FileNotFoundError:
+            pass
         if version != self.version:
             snapshot = read_snapshot(self.path)
             if self.snapshot and self.snapshot.source != snapshot.source:

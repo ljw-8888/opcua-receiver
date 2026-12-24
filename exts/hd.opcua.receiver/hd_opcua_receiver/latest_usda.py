@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -63,7 +64,7 @@ def write_value(prim, row):
         attr(prim, "encoding", T.Token, "UaBinaryVariantBase64")
 
 
-def make_layer(source, connection, publishing, rows):
+def make_layer(source, connection, publishing, rows, period=None):
     layer = Sdf.Layer.CreateAnonymous("telemetry.usda")
     layer.customLayerData = {"opcuaFormat": FORMAT}
     layer.defaultPrim = "Telemetry"
@@ -71,10 +72,14 @@ def make_layer(source, connection, publishing, rows):
     attr(root, "source", T.String, source)
     attr(root, "connection", T.Token, connection)
     attr(root, "publishing", T.Bool, publishing)
+    if period is not None:
+        attr(root, "periodSeconds", T.Double, float(period))
     attr(root, "publishedAt", T.String, datetime.now(timezone.utc).isoformat(timespec="milliseconds"))
     tags = Sdf.PrimSpec(root, "Tags", Sdf.SpecifierDef, "Scope")
     for row in rows:
         prim = Sdf.PrimSpec(tags, tag_name(row), Sdf.SpecifierDef, "Scope")
+        if row.get("unit_changed"):
+            attr(prim, "unitChanged", T.Bool, True)
         for name, field in (("namespaceUri", "namespace_uri"), ("identifier", "identifier"),
                             ("displayName", "metric"), ("dataType", "data_type"),
                             ("valueType", "value_type"), ("unit", "unit"),
@@ -110,13 +115,66 @@ def file_version(path):
 
 
 class UsdaOutput:
-    def __init__(self, path, translate=str):
-        self.path = path
+    def __init__(self, path, translate=str, *, period=None):
+        self.path = Path(path)
         self.translate = translate
+        self.period = period
         self.last_version = None
+        self.last_stamp = None
+        self.marker = Path(str(path) + ".opcua-stop")
+
+    def _replace(self, pending, original, publishing):
+        # A reader can briefly prevent ReplaceFile on Windows. Keep the writer
+        # lock while retrying the final publication, not the UI thread.
+        delays = (0,) if publishing else (0, 0.05, 0.15, 0.3, 0.5)
+        for index, delay in enumerate(delays):
+            if delay:
+                time.sleep(delay)
+            if file_version(self.path) != original:
+                raise OSError(f"File changed during publication: {self.path}")
+            try:
+                os.replace(pending, self.path)
+                return
+            except OSError:
+                if index == len(delays) - 1:
+                    raise
+
+    def _mark_stopped(self):
+        # Only the last snapshot written by this writer may be invalidated.
+        try:
+            if not self.last_stamp or file_version(self.path) != self.last_version:
+                return False
+            with self.marker.open("x", encoding="ascii") as marker:
+                marker.write(FORMAT + " " + self.last_stamp)
+        except OSError:
+            return False
+        return True
+
+    def _clear_marker(self):
+        try:
+            if self.marker.is_file() and not self.marker.is_symlink():
+                with self.marker.open("rb") as marker:
+                    raw = marker.read(128).decode("ascii")
+                if raw.startswith(FORMAT + " "):
+                    datetime.fromisoformat(raw[len(FORMAT) + 1:])
+                    self.marker.unlink()
+        except (OSError, ValueError):
+            pass  # A marker from another publication is ignored on read.
 
     def save(self, source, connection, publishing, rows):
+        try:
+            self._save(source, connection, publishing, rows)
+        except OSError as exc:
+            if publishing:
+                raise
+            if self._mark_stopped():
+                raise OSError(self.translate("USDA 갱신 실패 · 중지 상태를 별도 파일에 기록했습니다.")) from exc
+            raise OSError(self.translate("USDA에 중지 상태를 기록하지 못했습니다. 파일 잠금과 폴더 권한을 확인하세요.")) from exc
+
+    def _save(self, source, connection, publishing, rows):
         original = file_version(self.path)
+        if self.last_version and original != self.last_version and not publishing:
+            raise OSError(f"File changed before stop: {self.path}")
         if original is not None and original != self.last_version:
             existing = Sdf.Layer.OpenAsAnonymous(str(self.path))
             if not existing or existing.customLayerData.get("opcuaFormat") != FORMAT:
@@ -126,13 +184,13 @@ class UsdaOutput:
             if not origin or origin.default != source:
                 raise ValueError(self.translate("이 데이터 파일은 다른 OPC UA 서버에서 저장했습니다."))
 
-        layer = make_layer(source, connection, publishing, rows)
+        layer = make_layer(source, connection, publishing, rows, self.period)
         with TemporaryDirectory(dir=self.path.parent) as directory:
             pending = Path(directory) / "snapshot.usda"
             if not layer.Export(str(pending)):
                 raise OSError(f"Cannot export {self.path}")
-            if file_version(self.path) != original:
-                raise OSError(f"File changed during publication: {self.path}")
             version = file_version(pending)
-            os.replace(pending, self.path)
+            self._replace(pending, original, publishing)
+            self.last_stamp = layer.GetPrimAtPath("/Telemetry").attributes["opcua:publishedAt"].default
             self.last_version = version
+            self._clear_marker()

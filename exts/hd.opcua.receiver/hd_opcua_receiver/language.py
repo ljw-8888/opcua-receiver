@@ -1,6 +1,7 @@
 """Readable controls when a running host has already built a Latin-only font atlas."""
 
 ENGLISH = {
+    "태그 경로 확인 중": "Checking tag paths", "조회한 태그": "Browsed tags",
     "표시 {n}개 · 수신 대상 총 {m}개": "Showing {n} · {m} selected in total",
     "서버 단위는 {unit}입니다. 단위를 비우거나 서버 단위와 같게 입력하세요.": "Server unit: {unit}. Leave the unit empty or use the server unit.",
     "값 수신 {n}/{m}": "Received {n}/{m}",
@@ -24,6 +25,9 @@ ENGLISH = {
     "연결 해제": "Disconnect", "수신 태그 검색": "Search tags", "전체 선택": "Select all",
     "전체 선택 해제": "Deselect all", "결과 파일": "Output file", "파일 선택": "Choose file",
     "저장 형식": "File format", "저장 대기": "Saving idle", "파일 저장 중지": "Stop saving",
+    "USDA 갱신 실패 · 중지 상태를 별도 파일에 기록했습니다.": "USDA locked. Stop recorded in a separate file.",
+    "USDA에 중지 상태를 기록하지 못했습니다. 파일 잠금과 폴더 권한을 확인하세요.":
+        "Could not record stop. Check file locks and folder permissions.",
     "선택한 형식에 맞는 파일명을 기존 폴더에 지정하세요.": "Choose a file in an existing folder with the selected extension.",
     "새 .usda 파일이나 수신기가 만든 데이터 파일을 선택하세요.": "Choose a new .usda file or an OPC UA telemetry file.",
     "이 데이터 파일은 다른 OPC UA 서버에서 저장했습니다.": "This telemetry file belongs to another OPC UA endpoint.",

@@ -21,7 +21,7 @@ SAVED_FIELDS = ("mode", "auth", "username", "certificate", "private_key",
 class Session:
     def __init__(self, config):
         self._wake_writer = asyncio.Event()
-        self.receiver = Receiver(on_session_lost=self._wake_writer.set)
+        self.receiver = Receiver(on_session_lost=self._wake_writer.set, restore_selected_only=True)
         self.config = Path(config)
         self.definitions = hysys_definitions()
         self.settings = {}
@@ -86,7 +86,7 @@ class Session:
     def update_client(self):
         client = self.receiver.client
         if client is self._client:
-            return
+            return False
         self._client = client
         if self._scan:
             self._scan.cancel()
@@ -99,15 +99,16 @@ class Session:
         self.found = 0
         self.revision += 1
         if client:
-            self.scan()
+            self.scan(restored=self.receiver.catalog is not None and self.receiver.connections > 1)
+        return True
 
-    def scan(self, start=ROOT_NODE):
+    def scan(self, start=ROOT_NODE, *, restored=False):
         if self.scanning or not self._client:
             return
         self.scanning = True
         self.scan_error = ""
         self.found = 0
-        self._scan = asyncio.create_task(self._discover(self._client, start))
+        self._scan = asyncio.create_task(self._discover(self._client, start, restored))
         self.revision += 1
 
     async def cancel_scan(self):
@@ -117,12 +118,15 @@ class Session:
             self.scanning = False
             self.revision += 1
 
-    async def _discover(self, client, start):
+    async def _discover(self, client, start, restored=False):
         def progress(visited, count):
             self.found = count
 
         try:
-            await self.receiver.browse(start, recursive=True, progress=progress, metadata=False)
+            if restored:
+                self.found = len(self.receiver.catalog.keys)
+            else:
+                await self.receiver.browse(start, recursive=True, progress=progress, metadata=False)
         except asyncio.CancelledError:
             if client is self._client:
                 self.scan_error = tr("조회 중지 · 일부 결과")
@@ -231,7 +235,7 @@ class Session:
         return rows
 
     async def _write(self, path, seconds):
-        usda = UsdaOutput(path, tr) if path.suffix.lower() == ".usda" else None
+        usda = UsdaOutput(path, tr, period=seconds) if path.suffix.lower() == ".usda" else None
         try:
             with FileLock(str(path) + ".lock", timeout=0):
                 loop = asyncio.get_running_loop()

@@ -85,6 +85,8 @@ def parse_measurement(snapshot, key, status, stream_fields=_STREAM_FIELDS):
         return Measurement(target, quantity, None, "", "No snapshot",
                            namespace_uri=key[0], identifier=key[1])
     value, unit, state = current_reading(sample, status, number_format)
+    if sample and sample.unit_changed and status == "Live":
+        value, unit, state = None, sample.server_unit, "Check unit"
     return Measurement(
         target, quantity, value, unit, status=state, number_format=number_format,
         quality=sample.quality if sample else "",
@@ -104,10 +106,12 @@ def _readings(snapshot, status, rules=None):
             yield row
             continue
         fmt = "percent" if rule.unit == "%" and sample.unit.casefold() in ("fraction", "percent") else "raw"
-        if unit_conflict(sample):
+        if status != "Live":
+            value, state = None, status
+        elif unit_conflict(sample):
             value, state = None, "Check unit"
-        elif sample.state == "Waiting":
-            value, state = None, "Waiting"
+        elif sample.state in ("Waiting", "Stale"):
+            value, state = None, sample.state
         elif not rule.matches(sample):
             value, state = None, "Mapping changed"
         else:
@@ -117,8 +121,11 @@ def _readings(snapshot, status, rules=None):
 
 
 def translate(snapshot, status, rules=None):
-    rows = tuple(_readings(snapshot, status, rules))
-    if rules is not None and (duplicates := duplicate_fields(rows)):
+    return _check_duplicates(tuple(_readings(snapshot, status, rules)))
+
+
+def _check_duplicates(rows):
+    if duplicates := duplicate_fields(rows):
         return tuple(replace(m, value=None, status="Duplicate") if (m.target, m.quantity) in duplicates
                      else m for m in rows)
     return rows
@@ -126,13 +133,20 @@ def translate(snapshot, status, rules=None):
 
 def iter_measurements(snapshot, timeout=10):
     """Yield one measurement per stored tag, including its current availability."""
-    yield from _readings(snapshot, publication_status(snapshot, timeout))
+    yield from translate(snapshot, publication_status(snapshot, timeout))
 
 
 _last_snapshot = None
 _last_status = ""
 _last_rules = None
 _latest: tuple[Measurement, ...] = ()
+_explicit_sources = {}
+
+
+def explicit_source(row, address):
+    """Only a badge pinned to an exact UA address can disambiguate this field."""
+    pair = _explicit_sources.get(address)
+    return pair[1] if pair and pair[0] is row else row
 
 
 def get_latest_measurements() -> tuple[Measurement, ...]:
@@ -141,8 +155,12 @@ def get_latest_measurements() -> tuple[Measurement, ...]:
 
 
 def _publish(snapshot, status="", rules=None):
-    global _last_snapshot, _last_status, _last_rules, _latest
+    global _last_snapshot, _last_status, _last_rules, _latest, _explicit_sources
     if snapshot is _last_snapshot and status == _last_status and rules is _last_rules:
         return
-    _latest = translate(snapshot, status, rules) if snapshot is not None else ()
+    raw = tuple(_readings(snapshot, status, rules)) if snapshot is not None else ()
+    checked = _check_duplicates(raw)
+    _explicit_sources = {(m.namespace_uri, m.identifier): (m, original)
+                         for m, original in zip(checked, raw) if m is not original}
+    _latest = checked
     _last_snapshot, _last_status, _last_rules = snapshot, status, rules

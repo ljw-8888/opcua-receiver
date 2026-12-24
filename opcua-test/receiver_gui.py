@@ -114,6 +114,8 @@ class Panel(QWidget):
         self.chosen = set()
         self.visible_keys = set()
         self.browser_client = None
+        self.stop_warning = ""
+        self.last_branch = ((), False)
         self.browse_task = None
         self.busy = False
         self.recursive = False
@@ -651,6 +653,7 @@ class Panel(QWidget):
             self.diagnostics.checkpoint()
             raise
         self.paused_samples = None
+        self.stop_warning = ""
         self.receiver.tags.clear()
         self.receiver.select([])
         self.items.clear()
@@ -716,6 +719,8 @@ class Panel(QWidget):
             requested = label.get("unit_override", "")
             unit = source or requested
             conflict = source and requested and source != requested
+            if conflict:
+                shown = ""
             stamp = sample.get("received_at", "").replace("T", " ").removesuffix("+00:00")
             values = (label["metric"], tag["node_id"], shown, unit, "단위 불일치" if conflict else sample.get("quality", ""),
                       stamp[11:19], path or "경로 미확인")
@@ -743,15 +748,52 @@ class Panel(QWidget):
         self.recursive = self.busy = False
         self.browse_status = ""
         self.receiver.browse_note = ""
-        self.chosen_view.setChecked(False)
-        self.all_view.setChecked(False)
+        restoring = self.receiver.connections > 0 and self.receiver.state == "Reconnecting"
+        catalog = self.receiver.catalog
+        restored = self.browser_client and self.receiver.connections > 1 and catalog is not None
+        mode = "chosen" if self.chosen_view.isChecked() else "all" if self.all_view.isChecked() else ""
         self.groups.clear()
         self.visible_keys.clear()
+        if restoring:
+            return
+        query = self.search.text() if restored else ""
+        self.chosen_view.setChecked(False)
+        self.all_view.setChecked(False)
         self.search.clear()
         if self.browser_client:
             root = QTreeWidgetItem(self.groups, ["Objects"])
             root.setData(0, Qt.ItemDataRole.UserRole, ROOT_NODE)
+            if restored:
+                self.restore_browser(root, mode)
+                self.search.setText(query)
+                self.sync_tree()
+                return
+            self.last_branch = ((), False)
             self.groups.setCurrentItem(root)
+
+    def restore_browser(self, root, mode):
+        route, recursive = self.last_branch
+        item, node = root, ROOT_NODE
+        with QSignalBlocker(self.groups):
+            for uri, identifier in route:
+                self.populate_children(item, node)
+                item.setExpanded(True)
+                for i in range(item.childCount()):
+                    child = item.child(i)
+                    address = child.data(0, Qt.ItemDataRole.UserRole)
+                    info = self.receiver.catalog.info[address]
+                    if (info["namespace_uri"], info["identifier"]) == (uri, identifier):
+                        item, node = child, address
+                        break
+                else:
+                    mode = mode or "chosen"
+                    break
+            self.groups.setCurrentItem(item)
+            self.show_branch(item, node, recursive)
+        if mode == "all":
+            self.show_all()
+        elif mode == "chosen":
+            self.show_chosen()
 
     def request_page(self, item, previous=None):
         if item is None:
@@ -765,8 +807,7 @@ class Panel(QWidget):
             self.show_branch(item, node, False)
             self.sync_tree()
             return
-        self.begin_browse(item, recursive=bool(self.receiver.connections > 1 and self.chosen
-                                               and item.parent() is None))
+        self.begin_browse(item, recursive=False)
 
     def scan_branch(self):
         if self.recursive:
@@ -816,6 +857,13 @@ class Panel(QWidget):
 
     def show_branch(self, item, node, recursive):
         catalog = self.receiver.catalog
+        route = []
+        parent = item
+        while parent.parent() is not None:
+            info = catalog.info[parent.data(0, Qt.ItemDataRole.UserRole)]
+            route.append((info["namespace_uri"], info["identifier"]))
+            parent = parent.parent()
+        self.last_branch = (tuple(reversed(route)), recursive)
         self.populate_children(item, node)
         item.setExpanded(True)
         self.visible_keys = catalog.scope(node, recursive)
@@ -860,8 +908,9 @@ class Panel(QWidget):
                 and self.browse_task is asyncio.current_task() and item is self.groups.currentItem()):
             self.show_branch(item, node, recursive)
             self.sync_tree()
-            if not recursive and self.visible_keys:
-                await self.receiver.metadata(self.visible_keys)
+            refresh = self.visible_keys & self.receiver.selected if recursive else self.visible_keys
+            if refresh:
+                await self.receiver.metadata(refresh)
                 self.sync_tree()
 
     def choose_list_file(self, op):
@@ -1037,6 +1086,7 @@ class Panel(QWidget):
             self.receiver.select(keys)
         self._stopping = False
         self._final_connection = None
+        self.stop_warning = ""
         self.save_status.setText("첫 수신 대기 중")
         self.last_save.setText("마지막 저장 성공 (UTC)  —")
         self.recording = asyncio.create_task(self.write_loop(path, seconds))
@@ -1044,7 +1094,7 @@ class Panel(QWidget):
         self.sync_tree()
 
     async def write_loop(self, path, seconds):
-        usda = UsdaOutput(path) if path.suffix.lower() == ".usda" else None
+        usda = UsdaOutput(path, period=seconds) if path.suffix.lower() == ".usda" else None
         try:
             with FileLock(str(path) + ".lock", timeout=0):
                 loop = asyncio.get_running_loop()
@@ -1092,12 +1142,14 @@ class Panel(QWidget):
         except Timeout:
             self.save_status.setText("다른 수신기가 이 파일에 저장 중입니다. 다른 결과 파일을 선택하세요.")
         except Exception as exc:
+            if self._stopping and usda:
+                self.stop_warning = str(exc)
             self.save_status.setText(f"파일 저장 중지: {exc}")
         finally:
             self.recording = None
             self.fold.setChecked(False)
             if self.receiver.selected:
-                self.note.setText(f"태그 {len(self.receiver.selected):,}개 수신 중 · 파일 저장 중지")
+                self.note.setText(f"태그 {len(self.receiver.selected):,}개 수신 중 · " + (self.stop_warning or "파일 저장 중지"))
             self.update_controls()
 
     async def stop(self):
@@ -1125,7 +1177,7 @@ class Panel(QWidget):
         self.reset_browser()
         self.sync_tree()
         self.connection_error.hide()
-        self.note.setText("서버에 연결한 뒤 수신할 태그를 선택하세요.")
+        self.note.setText("연결 해제 · " + self.stop_warning if self.stop_warning else "서버에 연결한 뒤 수신할 태그를 선택하세요.")
         self.update_controls()
 
     async def pause_receiving(self):
@@ -1134,7 +1186,8 @@ class Panel(QWidget):
         if self.receiver.selected:
             self.paused_samples = self.receiver.samples.copy()
             self.receiver.select([])
-        self.note.setText("수신과 저장을 중지했습니다. 태그를 변경하거나 다시 시작할 수 있습니다.")
+        self.note.setText("수신 중지 · " + self.stop_warning if self.stop_warning else
+                          "수신과 저장을 중지했습니다. 태그를 변경하거나 다시 시작할 수 있습니다.")
         self.sync_tree()
 
     def closeEvent(self, event):
@@ -1156,7 +1209,9 @@ class Panel(QWidget):
                     if self.paused_samples is not None:
                         detail = "수신 중지 · 마지막 수신값 표시"
                     connecting = self.receiver.state in ("Connecting", "Reconnecting")
-                    if connecting:
+                    if self.receiver.state == "Reconnecting" and self.receiver.restoring:
+                        detail = "태그 경로 확인 중"
+                    elif connecting:
                         detail = f"{self.diagnostics.stage} · {self.diagnostics.attempt}번째 시도"
                     self.state.setText(f"{status}   ·   {detail}")
                     self.state.setToolTip(self.diagnostics.failure)

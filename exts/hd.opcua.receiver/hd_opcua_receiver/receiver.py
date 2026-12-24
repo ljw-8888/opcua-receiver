@@ -114,21 +114,31 @@ def interval(value, name):
     return value
 
 
+def _unit_text(value):
+    if isinstance(value, ua.EUInformation):
+        return value.DisplayName.Text or ""
+    return str(value or "")
+
+
 async def read_metadata(node):
     variant_type = await node.read_data_type_as_variant_type()
-    unit = ""
+    # Keep the property address for batch verification during a subscription.
+    prop = None
     with contextlib.suppress(ua.UaStatusCodeError):
-        for prop in await node.get_properties():
-            if (await prop.read_browse_name()).Name in ("EngineeringUnits", "Unit"):
-                value = await prop.read_value()
-                unit = value.DisplayName.Text if isinstance(value, ua.EUInformation) else str(value or "")
+        for candidate in await node.get_properties():
+            if (await candidate.read_browse_name()).Name in ("EngineeringUnits", "Unit"):
+                prop = candidate
                 break
-    return variant_type.name, unit or ""
+    if prop is not None:
+        return variant_type.name, _unit_text(await prop.read_value()), prop
+    return variant_type.name, "", None
 
 
 class Receiver:
-    def __init__(self, on_session_lost=None, diagnostics=None):
+    def __init__(self, on_session_lost=None, diagnostics=None, *, restore_selected_only=False):
         self._on_session_lost = on_session_lost
+        self._restore_selected_only = restore_selected_only
+        self.restoring = False
         self.diagnostics = diagnostics
         self.tags = []
         self.direct_keys = set()
@@ -145,6 +155,10 @@ class Receiver:
         self.url = ''
         self.security = {}
         self._node_tags = {}
+        self._unit_nodes = {}
+        self._start_units = {}
+        self._pending_units = {}
+        self._unit_ready = asyncio.Event()
         self._heartbeat_node = None
         self._heartbeat_value = None
         self.heartbeat = ('', '')
@@ -219,7 +233,7 @@ class Receiver:
             raise ValueError('Choose a Variable node, not an Object or Method')
         display = await node.read_display_name()
         browse_name = await node.read_browse_name()
-        data_type, unit = await read_metadata(node)
+        data_type, unit, prop = await read_metadata(node)
         if self.client is not client:
             raise ValueError("Server connection changed during tag lookup")
         key = address_key(uri, local)
@@ -228,7 +242,8 @@ class Receiver:
             previous = dict(identifier=key, namespace_uri=uri, node_id=local, asset='OPC UA',
                             metric=display.Text or browse_name.Name or local)
             self.tags.append(previous)
-        previous.update(unit=unit, server_unit=unit, data_type=data_type, server_display_name=display.Text or "",
+        self._set_metadata(previous, data_type, unit, prop)
+        previous.update(server_display_name=display.Text or "",
                         browse_name=browse_name.Name or "", browse_uri=self.namespaces[browse_name.NamespaceIndex])
         self.direct_keys.add(key)
         return key
@@ -237,7 +252,7 @@ class Receiver:
         """Resolve optional type and unit only for the requested measurements."""
         client = self.client
         wanted = set(keys)
-        pending = [tag for tag in self.tags if tag["identifier"] in wanted and not tag["data_type"]]
+        pending = [tag for tag in self.tags if tag["identifier"] in wanted]
         failed = 0
         for start in range(0, len(pending), BATCH):
             batch = pending[start:start+BATCH]
@@ -267,20 +282,77 @@ class Receiver:
                             f'{len(catalog.failures)} browse errors; {failed} metadata errors')
         return keys
 
+    def _set_metadata(self, tag, kind, unit, prop):
+        key = tag["identifier"]
+        if tag.get("data_type") and (kind != tag["data_type"] or unit != tag.get("server_unit", "")):
+            # A previous reading cannot be relabelled with the new unit.
+            self.samples.pop(key, None)
+            self._previous_samples.pop(key, None)
+        tag.update(data_type=kind, unit=unit, server_unit=unit)
+        if prop is None:
+            self._unit_nodes.pop(key, None)
+        else:
+            self._unit_nodes[key] = prop
+
     async def _subscription_node(self, client, tag):
         node = client.get_node(self._resolve_tag(tag))
-        if not tag["data_type"]:
-            kind, unit = await read_metadata(node)
-            if client is not self.client:
-                raise ValueError("Connection changed during tag lookup")
-            tag.update(data_type=kind, unit=unit, server_unit=unit)
+        kind, unit, prop = await read_metadata(node)
+        if client is not self.client:
+            raise ValueError("Connection changed during tag lookup")
+        self._set_metadata(tag, kind, unit, prop)
         return node
+
+    async def _verify_units(self, client):
+        """Verify each batch before publishing. Also notice changes on quiet tags."""
+        next_poll = time.monotonic() + 2
+        limit = 64
+        while True:
+            try:
+                await asyncio.wait_for(self._unit_ready.wait(), max(0, next_poll - time.monotonic()))
+                await asyncio.sleep(0.02)
+            except asyncio.TimeoutError:
+                pass
+            self._unit_ready.clear()
+            pending, self._pending_units = self._pending_units, {}
+            if time.monotonic() >= next_poll:
+                next_poll = time.monotonic() + 2
+                for tag in self._node_tags.values():
+                    if tag["identifier"] in self._unit_nodes:
+                        pending.setdefault(tag["identifier"], (tag, None))
+            keys = list(pending)
+            start = 0
+            while start < len(keys):
+                batch = keys[start:start + limit]
+                props = [self._unit_nodes.get(k) for k in batch]
+                try:
+                    values = await client.read_attributes([p for p in props if p is not None])
+                except ua.UaStatusCodeError as exc:
+                    if exc.code == ua.StatusCodes.BadTooManyOperations and len(batch) > 1:
+                        limit = max(1, len(batch) // 2)
+                        continue
+                    values = []
+                results = iter(values)
+                for key, prop in zip(batch, props):
+                    unit = next(results, None) if prop is not None else None
+                    if prop != self._unit_nodes.get(key) or key not in self.selected:
+                        continue
+                    tag, dv = pending[key]
+                    if unit is None or not unit.StatusCode.is_good() or not unit.Value:
+                        self.samples[key] = {"quality": "UnitUnavailable", "value": None}
+                        self._previous_samples.pop(key, None)
+                        continue
+                    self._set_metadata(tag, tag["data_type"], _unit_text(unit.Value.Value), prop)
+                    if dv is not None:
+                        self._accept_sample(tag, dv)
+                start += len(batch)
 
     async def _subscribe(self, client, subscription):
         if subscription:
             await subscription.delete()
         self.subscription_count = 0
+        self._pending_units.clear()
         self._node_tags = {}
+        self._start_units.clear()
         self._heartbeat_node = None
         self.heartbeat_at = None
         self._heartbeat_value = None
@@ -303,6 +375,7 @@ class Receiver:
                 else:
                     address = node.nodeid.to_string()
                     self._node_tags[address] = by_id[key]
+                    self._start_units[key] = by_id[key]["server_unit"]
                     nodes[address] = node
         if self.heartbeat[0]:
             try:
@@ -351,6 +424,7 @@ class Receiver:
 
     async def _run(self):
         retry = 1.0
+        revisit = None
         try:
             while True:
                 self.state = "Connecting" if not self.connections else "Reconnecting"
@@ -362,11 +436,22 @@ class Receiver:
                     await secure_client(client, self.security)
                     async with client:
                         self.namespaces = await client.get_namespace_array()
+                        self._unit_nodes.clear()
+                        self._start_units.clear()
                         self.catalog = None
                         self.direct_keys.clear()
                         for tag in self.tags:
                             tag.update(unit="", server_unit="", data_type="", paths=[], paths_json="[]",
                                        path_text="", search_paths=[])
+                        if revisit is not None:
+                            # Rebuild paths before subscriptions or either UI can see the new session.
+                            catalog = Catalog(client, self.namespaces, self.tags)
+                            self.restoring = True
+                            try:
+                                await catalog.scan(recursive=True, revisit=revisit)
+                            finally:
+                                self.restoring = False
+                            self.catalog = catalog
                         self.client = client
                         self.samples.clear()
                         self.heartbeat_at = None
@@ -376,22 +461,36 @@ class Receiver:
                         retry = 1.0
                         LOG.info("Connected to %s; %s namespaces", self.url, len(self.namespaces))
                         subscription = None
+                        verifier = None
                         revision = -1
                         try:
                             while True:
+                                if verifier and verifier.done():
+                                    await verifier
                                 if revision != self._revision:
+                                    if verifier:
+                                        verifier.cancel()
+                                        await asyncio.gather(verifier, return_exceptions=True)
                                     requested_revision = self._revision
                                     if self.diagnostics:
                                         self.diagnostics.subscribing(len(self.selected))
                                     subscription = await self._subscribe(client, subscription)
+                                    verifier = asyncio.create_task(self._verify_units(client)) if subscription else None
                                     if self.diagnostics:
                                         self.diagnostics.subscribed(self.subscription_count, self.samples)
                                     revision = requested_revision
                                 await asyncio.sleep(0.5)
                                 await client.check_connection()
                         finally:
+                            if verifier:
+                                verifier.cancel()
+                                await asyncio.gather(verifier, return_exceptions=True)
+                            self._unit_nodes.clear()
+                            self._pending_units.clear()
                             self.state = "Reconnecting"
                             self.client = None
+                            if self.catalog:
+                                revisit = self.catalog.browsed_groups(self.selected if self._restore_selected_only else None)
                             self.catalog = None
                             self.subscription_count = 0
                             self._previous_samples.update((k, v) for k, v in self.samples.items()
@@ -425,7 +524,7 @@ class Receiver:
             return
         raw = dv.Value.Value if dv.Value else None
         self.samples[identifier] = {
-            "unit": tag["unit"],
+            "unit": tag.get("server_unit") or tag["unit"],
             "data_type": tag["data_type"],
             "value_type": dv.Value.VariantType.name if dv.Value else "",
             "dimensions": dv.Value.Dimensions if dv.Value else None,
@@ -451,7 +550,10 @@ class Receiver:
             else:
                 self.heartbeat_error = dv.StatusCode.name
         tag = self._node_tags.get(address)
-        if tag:
+        if tag and tag["identifier"] in self._unit_nodes:
+            self._pending_units[tag["identifier"]] = (tag, dv)
+            self._unit_ready.set()
+        elif tag:
             self._accept_sample(tag, dv)
 
     def datachange_notification(self, node, value, data):
@@ -497,6 +599,7 @@ class Receiver:
                 "browse_name": tag.get("browse_name", ""), "browse_uri": tag.get("browse_uri", ""),
                 "server_display_name": tag.get("server_display_name", tag["metric"]),
                 "server_unit": tag.get("server_unit", tag["unit"]),
+                "unit_changed": identifier in self._start_units and self._start_units[identifier] != tag.get("server_unit", ""),
                 "value_type": sample.get("value_type", ""), "dimensions": sample.get("dimensions"),
                 "value": sample.get("value"), "raw_value": sample.get("raw_value"),
                 "quality": sample.get("quality", "Missing"), "status_code": sample.get("status_code"),
