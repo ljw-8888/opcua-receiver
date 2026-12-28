@@ -204,6 +204,8 @@ class Review:
     missing: list = field(default_factory=list)
     changed: list = field(default_factory=list)
     skipped: int = 0
+    # Original Excel row and labels, even if this tag is absent from the live USDA.
+    rows: dict = field(default_factory=dict)
 
 
 def inspect_template(path, snapshot, rules):
@@ -212,7 +214,7 @@ def inspect_template(path, snapshot, rules):
     entries, issues, seen, lines = report.entries, [], set(), {}
     try:
         if "태그 매핑" not in book.sheetnames:
-            raise ValueError("‘매핑 Excel 만들기’로 생성한 파일을 선택하세요. 현장 양식은 ‘현장 정의서 대조’에서 엽니다.")
+            raise ValueError("‘매핑 Excel 만들기’로 생성한 파일을 선택하세요. 측정 대상과 항목은 그 파일의 D열과 E열에 입력합니다.")
         sheet = book["태그 매핑"]
         rows = sheet.iter_rows(max_col=len(HEADERS))
         header = tuple(c.value for c in next(rows, ()))
@@ -260,9 +262,14 @@ def inspect_template(path, snapshot, rules):
                         unitless = unit == "단위 없음"
                         entries[key] = make_rule(sample, target, quantity, "" if unitless else unit, desc,
                                                  unitless=unitless, input_unit=input_unit)
+                    # Older JSON can include historical metadata that isn't editable in Excel.
+                    previous = rules.get(key)
+                    if previous and previous.reference and replace(previous, reference=()) == entries[key]:
+                        entries[key] = previous
                     lines[key] = line
                 except ValueError as exc:
                     issues.append(f"{line}행  {exc}")
+            report.rows[key] = (line, cols[0], cols[1], *fields)
             seen.add(key)
     finally:
         book.close()

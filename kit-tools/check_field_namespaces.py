@@ -1,6 +1,6 @@
 """Exercise ambiguous NodeIds on an isolated loopback server with two namespace URIs.
 
-    python kit-tools/check_field_namespaces.py 복수_URI_태그_정의서.xlsx NEW_OUTPUT_DIRECTORY
+    python kit-tools/check_field_namespaces.py NEW_OUTPUT_DIRECTORY
 """
 import argparse
 import asyncio
@@ -10,10 +10,10 @@ import os
 from pathlib import Path
 import socket
 import tempfile
-from unittest.mock import patch
+from openpyxl import load_workbook
 
 from check_field_workflow import (
-    QApplication, QFileDialog, QSettings, QTimer, capture, click, close_receiver,
+    QApplication, QSettings, capture, click, close_receiver, save,
     connect, open_file, rx, tr, until,
 )
 from asyncua import Server, ua
@@ -21,7 +21,7 @@ from asyncua import Server, ua
 URIS = ("urn:demo:mr", "urn:demo:lng")
 
 
-async def test(book, out):
+async def test(out):
     with closing(socket.socket()) as sock:
         sock.bind(("127.0.0.1", 0))
         endpoint = f"opc.tcp://127.0.0.1:{sock.getsockname()[1]}"
@@ -38,47 +38,13 @@ async def test(book, out):
     path = out / "two-namespaces.usda"
 
     def confirm(d):
-        f = d.form
-        assert f.mode.currentIndex() == 1 and f.levels == (0, 1, 2)
-        layout = out / "demo.columns.json"
-        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(layout), "")):
-            f.save_layout()
-        assert layout.is_file()
-        f.mode.setCurrentIndex(2)
-        click(d.run)
-        assert not d.apply.isEnabled()
-        assert [m.category for m in d.matches if m.line] == ["확인 필요"] * 4
-        capture(d, out / "ambiguous.png")
-        errors = []
-
-        def choose():
-            modal = QApplication.activeModalWidget()
-            try:
-                assert modal.tree.topLevelItemCount() == 2
-                assert not modal.ok.isEnabled()
-                pick = next(modal.tree.topLevelItem(j) for j in range(2)
-                            if modal.tree.topLevelItem(j).text(3) == URIS[0])
-                modal.tree.setCurrentItem(pick)
-                capture(modal, out / "choose.png")
-                click(modal.ok)
-            except Exception as exc:
-                errors.append(exc)
-                modal.reject()
-
-        QTimer.singleShot(100, choose)
-        click(d.pick)
-        if errors:
-            raise errors[0]
-        assert d.accept_count == 1 and d.matches[0].category == "직접 지정"
-        click(d.reset_pick)
-        assert not d.apply.isEnabled()
-        click(d.back)
-        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(layout), "")):
-            f.load_layout()
-        assert f.mode.currentIndex() == 1
-        click(d.run)
-        assert d.accept_count == 4 and all(m.category == "일치" for m in d.matches)
-        print("URI missing: 4 blocked, 1 selected and undone. URI column:", d.summary.text())
+        assert len(d.selected()) == 4
+        d.search.setText(URIS[1])
+        assert sum(not i.isHidden() for i in d.items.values()) == 2
+        click(d.clear_visible)
+        assert {key[1] for key in d.selected()} == {URIS[0]}
+        click(d.select_visible)
+        d.search.clear()
         capture(d, out / "namespaces.png")
         click(d.apply)
 
@@ -113,7 +79,17 @@ async def test(book, out):
             await until(lambda: editor.snapshot and editor.status == "Live")
             assert editor.table.columnCount() == 10
             assert all(item.text(9) == key[1] for key, item in editor.items.items())
-            open_file(editor.definition_button, book, confirm)
+            blank, filled = out / "blank.xlsx", out / "filled.xlsx"
+            save(editor, editor.template_button, blank)
+            with closing(load_workbook(blank)) as excel:
+                for row in list(excel.active.rows)[1:]:
+                    is_temp = row[1].value == "X23"
+                    assert row[1].comment and row[9].value in row[1].comment.text
+                    row[2].value = "degC" if is_temp else "barG"
+                    row[3].value = f"Stream {10 * URIS.index(row[9].value) + 1}"
+                    row[4].value = "Temperature" if is_temp else "Pressure"
+                excel.save(filled)
+            open_file(editor.import_button, filled, confirm)
             assert len(editor.rules) == len(editor.rows) == 4
             editor.tabs.setCurrentIndex(1)
             assert all(item.text(9) == key[1] for key, item in editor.items.items())
@@ -137,7 +113,6 @@ async def test(book, out):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("definition", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
@@ -150,4 +125,4 @@ if __name__ == "__main__":
         assert app.platformName() == "offscreen"
         app.setQuitOnLastWindowClosed(False)
         rx.configure_display(app)
-        asyncio.run(test(args.definition.resolve(), args.output.resolve()))
+        asyncio.run(test(args.output.resolve()))

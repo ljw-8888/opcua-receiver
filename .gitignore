@@ -33,9 +33,7 @@
 /translator/*
 !/translator/gui.py
 !/translator/workbook.py
-!/translator/definitions.py
-!/translator/definition_dialog.py
-!/translator/definition_columns.py
+!/translator/mapping_review.py
 !/translator/test-server/
 !/translator/translator.spec
 !/translator/translator.ico
@@ -44,6 +42,7 @@
 !/translator/example-mapping.xlsx
 !/translator/example-mapping.json
 !/translator/mapping.png
+!/translator/mapping-review.png
 !/translator/results.png
 __pycache__/
 *.pyc

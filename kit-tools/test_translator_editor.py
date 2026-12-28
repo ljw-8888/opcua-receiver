@@ -17,8 +17,6 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 import gui
-from definition_columns import Layout
-from definitions import SheetPlan, common_namespace, compare, compare_many, guess, merge_checked, path_parts, percent_preview
 from hd_usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
 from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
@@ -43,111 +41,13 @@ class EditorTests(unittest.TestCase):
         self.rules = {self.key: self.rule}
         self.addCleanup(_publish, None)
 
-    def test_definition_join_requires_identity_and_blocks_ambiguity(self):
-        header = ("측정 항목", "NodeId", "단위", "설비명", "서버 경로", "태그 코드")
-        code = self.sample.browse_name
-        path = " / ".join(seg.browse_name for seg in self.sample.paths[0][:-1])
-        row = ("압력", self.key[2], "barG", "Stream 1", path, code)
-        snap = replace(self.data, tags={self.key: self.sample})
-
-        def check(*rows, existing=None, uri=self.key[1]):
-            return compare(snap, existing or {}, [header, *rows], 0, guess(header), uri)
-
-        self.assertEqual(common_namespace({"설명": [("01", "Namespace URI", self.key[1])]}), self.key[1])
-        self.assertEqual(common_namespace({"태그": [header, row]}), "")
-        exact, = check(row)
-        self.assertEqual(exact.category, "일치", exact.reason)
-        self.assertEqual(exact.rule.output, ("Stream 1", "Pressure"))
-        self.assertEqual([m.category for m in check(row, row)], ["중복", "중복"])
-        self.assertEqual([m.category for m in check(row, uri="urn:other")], ["정의서만", "수신만"])
-        self.assertEqual(check((*row[:4], "Objects / other", code))[0].category, "확인 필요")
-        self.assertEqual(check((*row[:2], "", *row[3:]))[0].category, "확인 필요")
-        self.assertEqual(check((row[0], "i=0", *row[2:]))[0].category, "정의서만")
-        candidate = check((row[0], "", *row[2:]))
-        self.assertEqual(candidate[0].category, "후보")
-        with self.assertRaises(ValueError):
-            merge_checked(snap, {}, candidate)
-        other = {self.key: replace(exact.rule, target="Stream 2")}
-        proposed = check(row, existing=other, uri="")
-        self.assertEqual(proposed[0].category, "매핑 다름")
-        for flags in ((True, False), (False, True), (False, False)):
-            with self.assertRaises(ValueError):
-                merge_checked(snap, other, proposed, *flags)
-        new, count = merge_checked(snap, other, proposed, True, True)
-        self.assertEqual(count, 1)
-        self.assertEqual(new[self.key], exact.rule)
-        self.assertEqual(other[self.key].target, "Stream 2")
-
-    def test_paths_custom_separators_and_typed_levels(self):
-        snap = replace(self.data, tags={self.key: self.sample})
-        route = [n.browse_name for n in self.sample.paths[0]]
-        for sep in ("/", "›", "→", ">", "\\", ".", "|"):
-            with self.subTest(separator=sep):
-                headers = ("Path", "NodeId", "Target", "Quantity", "Unit")
-                row = (sep.join(route), self.key[2], "Pipe", "Pressure", "barG")
-                plan = SheetPlan("원본", [headers, row], 0, guess(headers), self.key[1],
-                                 separator=sep if sep in ".|" else "")
-                match, = compare_many(snap, {}, [plan])
-                self.assertEqual(match.category, "일치", match.reason)
-        self.assertEqual(path_parts("Objects / A.01 / B|01"), ("A.01", "B|01"))
-        self.assertEqual(path_parts("A/01", None), ("A/01",))
-        # Individual hierarchy cells may contain the same punctuation as a path delimiter.
-        plan = SheetPlan("S", [(), ("X", "A/02", "B.01", "Stream", "Pressure")], 0,
-                         {"quantity": 4, "target": 3, "code": 0}, levels=(2, 1))
-        self.assertEqual(next(plan.entries())[2], ("B.01", "A/02"))
-        with self.assertRaises(ValueError):
-            replace(plan, levels=(2, 0)).validate()
-
-    def test_cross_sheet_duplicates_and_untrusted_identity(self):
-        snap = replace(self.data, tags={self.key: self.sample})
-        headers = ("Tag", "NodeId", "Target", "Quantity", "Unit", "Namespace URI")
-        row = (self.sample.browse_name, self.key[2], "Stream", "Pressure", "barG", self.key[1])
-        plan = SheetPlan("S1", [headers, row], 0, guess(headers), "urn:wrong")
-        results = compare_many(snap, {}, [plan, replace(plan, name="S2")])
-        self.assertEqual([(m.sheet, m.category) for m in results], [("S1", "중복"), ("S2", "중복")])
-        with self.assertRaises(ValueError):
-            merge_checked(snap, {}, results, True, True)
-        supplied = replace(snap, tags={self.key: replace(self.sample, unit="barG", server_unit="barG")})
-        for i, v in ((1, "ns=2;i=1001"), (2, "=A2"), (4, "kg"), (3, "")):
-            changed = list(row)
-            changed[i] = v
-            m = compare_many(supplied, {}, [replace(plan, rows=[headers, changed])])[0]
-            self.assertIsNone(m.rule, (v, m))
-        no_unit = replace(snap, tags={self.key: replace(self.sample, unit="", server_unit="")})
-        m, = compare_many(no_unit, {}, [plan])
-        self.assertIn("정의서 단위", m.reason)
-        self.assertEqual(m.rule.input_unit, "barG")
-        code_only = replace(plan, columns={"code": 0, "target": 2, "quantity": 3, "unit": 4}, common_uri="")
-        m, = compare_many(snap, {}, [code_only])
-        self.assertEqual(m.category, "확인 필요")
-        self.assertIsNone(m.rule)
-        m, = compare_many(snap, {}, [code_only], overrides={("S1", 2): self.key})
-        self.assertEqual(m.category, "직접 지정")
-        self.assertEqual(m.rule.output, ("Stream", "Pressure"))
-        # A blank URI cell must not silently fall back to any shared namespace.
-        m, = compare_many(snap, {}, [replace(plan, rows=[headers, (*row[:-1], "")])])
-        self.assertEqual(m.category, "후보")
-
-    def test_reusable_columns_survive_reordering_without_reusing_namespace(self):
-        headers = ("Area", "System", "Equipment", "Tag", "NodeId", "Target", "Quantity")
-        spec = Layout.detect([headers], "urn:old")
-        self.assertEqual(spec.levels, (0, 1, 2))
-        config = spec.export(headers)
-        self.assertNotIn("urn:old", str(config))
-        reordered = tuple(reversed(headers))
-        updated = Layout.restore(config, reordered, 2, "urn:new")
-        self.assertEqual((updated.levels, updated.columns["node"], updated.common), ((6, 5, 4), 2, "urn:new"))
-        for invalid in (headers[:-1], (*headers, "Equipment")):
-            with self.assertRaises(ValueError):
-                Layout.restore(config, invalid, 0, "")
-
-    def test_definition_unit_roundtrip_and_manual_override(self):
+    def test_legacy_reference_roundtrip_and_manual_override(self):
         sample = replace(self.sample, state="Current", value=0.125)
         snap = replace(self.data, tags={self.key: sample})
         ref = ("Stream 1", "Liquid Fraction", "fraction")
         rule = make_rule(sample, *ref[:2], "%", input_unit=ref[-1], reference=ref)
         rules = {self.key: rule}
-        self.assertEqual(percent_preview(sample, "fraction", "%"), "0.125 fraction → 12.5 %")
+        self.assertEqual(gui.percent_preview(sample, "fraction", "%"), "0.125 fraction → 12.5 %")
         for raw, unit, value in ((.125, "fraction", 12.5), (12.5, "%", 12.5), (0, "fraction", 0),
                                  (1.01, "fraction", None), (-1, "%", None), (.125, "", None)):
             s = replace(snap, tags={self.key: replace(sample, value=raw)})
@@ -169,13 +69,10 @@ class EditorTests(unittest.TestCase):
         w.replace_rules(rules)
         w.table.setCurrentItem(w.items[self.key])
         w.inputs[0].setText("Stream 2")
-        with patch.object(w, "ask", return_value=False) as dialog:
+        with patch.object(w, "ask") as dialog:
             w.apply_button.click()
-            self.assertIn("Stream 1 → Stream 2", dialog.call_args.args[-1])
-        self.assertEqual(w.rules, rules)
-        with patch.object(w, "ask", return_value=True):
-            w.apply_button.click()
-        self.assertEqual(w.rules[self.key].reference, ref)
+            dialog.assert_not_called()
+        self.assertFalse(w.rules[self.key].reference)
         self.assertEqual(w.rules[self.key].target, "Stream 2")
 
     def test_kst_results_precision_and_source(self):
@@ -217,6 +114,107 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(sum(not t.isHidden() for t in w.items.values()), 9)
         w.tabs.setCurrentIndex(0)
         self.assertEqual(w.filter.currentText(), "전체 상태")
+
+    def test_review_filter_only_changes_visible_checks_and_shows_hidden_count(self):
+        pairs = list(self.data.tags.items())[:2]
+        incoming = {k: make_rule(sample, name, "Pressure", "barG")
+                    for (k, sample), name in zip(pairs, ("Stream 1", "Stream 10"))}
+        file = self.path / "selection.xlsx"
+        template(file, self.data, incoming)
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.refresh(self.data)
+        review = gui.MappingReview(w, file.name, inspect_template(file, self.data, {}))
+        self.assertEqual(len(review.selected()), 2)
+        review.search.setText("Stream 1")
+        self.assertFalse(review.items[pairs[0][0]].isHidden())
+        self.assertTrue(review.items[pairs[1][0]].isHidden())
+        review.clear_visible.click()
+        self.assertEqual(set(review.selected()), {pairs[1][0]})
+        self.assertIn("보이지 않는 1개", review.status.text())
+        review.search.clear()
+        review.clear_visible.click()
+        self.assertFalse(review.apply.isEnabled())
+        review.cancel.click()
+        self.assertFalse(w.rules)
+
+    def test_excel_apply_only_checked_and_reject_layout_change(self):
+        keys = list(self.data.tags)[:2]
+        existing = {k: make_rule(self.data.tags[k], f"Before {i}", "Pressure", "barG")
+                    for i, k in enumerate(keys)}
+        incoming = {k: replace(rule, target=f"After {i}") for i, (k, rule) in enumerate(existing.items())}
+        file = self.path / "changed.xlsx"
+        template(file, self.data, incoming)
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.refresh(self.data)
+        w.replace_rules(existing)
+        def partial(dialog):
+            self.assertIn("Before 0", dialog.items[keys[0]].text(8))
+            dialog.search.setText("Before 0")
+            dialog.clear_visible.click()
+            return 1
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(file), "")):
+            with patch.object(gui.MappingReview, "exec", partial):
+                w.import_excel()
+            self.assertEqual(w.rules, {keys[0]: existing[keys[0]], keys[1]: incoming[keys[1]]})
+            w.history(False)
+            self.assertEqual(w.rules, existing)
+            def switch_source(dialog):
+                w.refresh(replace(self.data, tags={self.key: self.sample}))
+                dialog.update_selection()
+                return 1
+            with patch.object(gui.MappingReview, "exec", switch_source):
+                w.import_excel()
+            self.assertEqual(w.rules, existing)
+
+    def test_partial_swap_blocks_duplicate_labels(self):
+        a, b = list(self.data.tags)[:2]
+        rules = {a: make_rule(self.data.tags[a], "Stream 1", "Pressure"),
+                 b: make_rule(self.data.tags[b], "Stream 2", "Pressure")}
+        new = {a: replace(rules[a], target="Stream 2"), b: replace(rules[b], target="Stream 1")}
+        file = self.path / "swap.xlsx"
+        template(file, self.data, new)
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.refresh(self.data)
+        w.replace_rules(rules)
+        d = gui.MappingReview(w, file.name, inspect_template(file, self.data, rules))
+        self.assertTrue(d.apply.isEnabled())
+        d.items[a].setCheckState(0, gui.Qt.CheckState.Unchecked)
+        self.assertFalse(d.apply.isEnabled())
+        d.select_visible.click()
+        self.assertTrue(d.apply.isEnabled())
+
+    def test_standard_workbook_required_and_original_usda_untouched(self):
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        self.assertFalse(hasattr(w, "definition_button"))
+        with self.assertRaisesRegex(ValueError, "매핑 Excel 만들기"):
+            inspect_template(ROOT / "translator/test-server/OPCUA_태그_정의서.xlsx", self.data, {})
+        source = self.path / "읽기전용.usda"
+        source.write_bytes((ROOT / "translator/example.usda").read_bytes())
+        original = source.read_bytes(), source.stat().st_mtime_ns
+        w.load(source)
+        excel = self.path / "mapping.xlsx"
+        template(excel, self.data, self.rules)
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(excel), "")), \
+             patch.object(gui.MappingReview, "exec", return_value=1):
+            w.import_excel()
+        w.write_json(self.path / "rules.json")
+        export_results(self.path / "results.xlsx", w.snapshot, w.rules, w.rows)
+        self.assertEqual(original, (source.read_bytes(), source.stat().st_mtime_ns))
+        self.assertEqual(w.rules, self.rules)
+        w.close()
+
+    def test_guide_example_excel_and_json_have_the_same_units(self):
+        folder = ROOT / "translator"
+        excel = read_template(folder / "example-mapping.xlsx", self.data, {})
+        self.assertEqual(excel, load_rules(folder / "example-mapping.json", self.data.source))
+        rows = gui.preview(self.data, "Stopped", excel)
+        self.assertEqual(len(rows), 9)
+        level = next(m for m in rows.values() if m.quantity == "Level")
+        self.assertEqual((level.value, level.unit), (68.4, "%"))
 
     def test_order_and_previous_template(self):
         targets = ["Stream 1", "Stream 2", "Stream 2-1", "Stream 10"]
@@ -292,12 +290,14 @@ class EditorTests(unittest.TestCase):
         xlsx = self.path / "area.xlsx"
         rule = make_rule(self.sample, "Tank A", "Level", self.sample.unit)
         template(xlsx, snap, {self.key: rule})
-        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(xlsx), "")), \
-             patch.object(editor, "ask", return_value=True) as ask:
-            editor.import_excel()
-        self.assertEqual(editor.rules, {self.key: rule})
-        for part in (self.sample.path_text, *self.key[1:], "Tank A / Level"):
-            self.assertIn(part, ask.call_args.args[-1])
+        report = inspect_template(xlsx, snap, {})
+        review = gui.MappingReview(editor, xlsx.name, report)
+        self.assertEqual(review.selected(), {self.key: rule})
+        self.assertEqual(report.skipped, 2)
+        for part in (self.sample.path_text, *self.key[1:]):
+            self.assertIn(part, review.address.text())
+        self.assertIn("Tank A / Level", review.detail.text())
+        editor.replace_rules(review.selected())
         editor.check_import(self.rules, self.rules)
         self.assertEqual(sum(bool(r.target) for r in editor.rows.values()), 1)
         second = next(k for k in tags if k != self.key)
@@ -414,6 +414,16 @@ class EditorTests(unittest.TestCase):
         report = inspect_template(xlsx, snap, {})
         self.assertEqual(report.entries, {new_key: self.rule})
         self.assertEqual(report.changed, [second])
+        window = gui.Translator()
+        self.addCleanup(window.pool.shutdown)
+        window.refresh(snap)
+        review = gui.MappingReview(window, "old.xlsx", report)
+        self.assertEqual(set(review.selected()), {new_key})
+        self.assertEqual(review.items[second].text(2), "원본 변경")
+        self.assertEqual(review.items[report.missing[0]].text(2), "수신 없음")
+        self.assertFalse(review.apply.isEnabled())
+        review.cross.click()
+        self.assertTrue(review.apply.isEnabled())
         self.assertEqual(len(report.missing), 7)
         with self.assertRaises(ValueError):
             read_template(xlsx, snap, {})
@@ -666,7 +676,7 @@ class EditorTests(unittest.TestCase):
         self.assertFalse(w.rules)
         path = self.path / "test.xlsx"
         template(path, self.data, self.rules)
-        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")), patch.object(w, "ask", return_value=True):
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")), patch.object(gui.MappingReview, "exec", return_value=1):
             w.import_excel()
         self.assertEqual(w.rules, self.rules)
         w.dirty = False

@@ -1,5 +1,5 @@
 {
-  "format": "opcua.tag-map/1",
+  "format": "opcua.tag-map/2",
   "source": "opc.tcp://example.invalid:4840/process",
   "rules": [
     {
@@ -9,7 +9,12 @@
       "quantity": "Pressure",
       "unit": "barG",
       "description": "배관 압력",
-      "signature": "7528a6aaa118e2efe4292518562065260970a0199a1752cf391542672dc71070"
+      "signature": "7528a6aaa118e2efe4292518562065260970a0199a1752cf391542672dc71070",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "barG",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -18,7 +23,12 @@
       "quantity": "Temperature",
       "unit": "degC",
       "description": "유체 온도",
-      "signature": "00a9e55cfcbcaedf6a080e02b8e7c0d56361b4eda043b3846ffee10a8a5580c4"
+      "signature": "00a9e55cfcbcaedf6a080e02b8e7c0d56361b4eda043b3846ffee10a8a5580c4",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "degC",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -27,7 +37,12 @@
       "quantity": "Velocity",
       "unit": "m/s",
       "description": "배관 유속",
-      "signature": "c64122c5204d5bad9aefa679c7665bc8d89ec2258bf8abcdf0affd88b75ce4d4"
+      "signature": "c64122c5204d5bad9aefa679c7665bc8d89ec2258bf8abcdf0affd88b75ce4d4",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "m/s",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -36,7 +51,12 @@
       "quantity": "Pressure",
       "unit": "barG",
       "description": "배관 압력",
-      "signature": "6886f593fe8e96fc91b5c4a0e9fe56d234f32737ed5882af16a64a9984d4b229"
+      "signature": "6886f593fe8e96fc91b5c4a0e9fe56d234f32737ed5882af16a64a9984d4b229",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "barG",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -45,7 +65,12 @@
       "quantity": "Temperature",
       "unit": "degC",
       "description": "유체 온도",
-      "signature": "bc5852a889149fb1615084e3f184612a95cdb0f19c5a4123e197381d2228e871"
+      "signature": "bc5852a889149fb1615084e3f184612a95cdb0f19c5a4123e197381d2228e871",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "degC",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -54,7 +79,12 @@
       "quantity": "Velocity",
       "unit": "m/s",
       "description": "배관 유속",
-      "signature": "d8a2463046e344b0b9236d1c80deee3c96d61803dd51f76db73dc2e316cdfcad"
+      "signature": "d8a2463046e344b0b9236d1c80deee3c96d61803dd51f76db73dc2e316cdfcad",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "m/s",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -63,7 +93,12 @@
       "quantity": "Level",
       "unit": "%",
       "description": "액체 수위",
-      "signature": "1df376b1cd6cefe5d2fc74698c88ba8907051a7a0d1b052413a9431b73feebbb"
+      "signature": "1df376b1cd6cefe5d2fc74698c88ba8907051a7a0d1b052413a9431b73feebbb",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "%",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -72,7 +107,12 @@
       "quantity": "Temperature",
       "unit": "degC",
       "description": "탱크 온도",
-      "signature": "2c85c53dae7cdc14ed3fb9f7cf9d2c093e123e1fe7ede0a47dcb9a1b09d17b1b"
+      "signature": "2c85c53dae7cdc14ed3fb9f7cf9d2c093e123e1fe7ede0a47dcb9a1b09d17b1b",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "degC",
+      "reference": []
     },
     {
       "namespace_uri": "urn:example:process",
@@ -81,7 +121,12 @@
       "quantity": "Pressure",
       "unit": "barG",
       "description": "탱크 압력",
-      "signature": "14294eb790df0a05a6ffe03fae8944440362032caba8352bd9632bdc6a08ac14"
+      "signature": "14294eb790df0a05a6ffe03fae8944440362032caba8352bd9632bdc6a08ac14",
+      "route_signatures": [],
+      "excluded": false,
+      "unitless": false,
+      "input_unit": "barG",
+      "reference": []
     }
   ]
 }

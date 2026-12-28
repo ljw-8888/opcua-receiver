@@ -20,8 +20,8 @@ from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from openpyxl import load_workbook
-from PySide6.QtCore import QSettings, QTimer, Qt
-from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "translator"), str(ROOT / "opcua-test")]
@@ -191,32 +191,6 @@ async def test(endpoint, book, out):
         capture(p, pictures / "receiver.png")
         p.search.clear()
 
-        def confirm(d):
-            form = d.form
-            assert form.common.currentText() == uri
-            assert form.sheet.currentItem().text() == "태그 정의"
-            form.sheet.setCurrentRow(1)
-            assert not d.apply.isEnabled()
-            form.sheet.setCurrentRow(0)
-            capture(d, pictures / "columns.png")
-            node = form.columns["node"]
-            old_index = node.currentIndex()
-            node.setCurrentIndex(0)
-            assert not d.apply.isEnabled()
-            click(d.run)
-            assert not d.apply.isEnabled() and all(m.category == "후보" for m in d.matches)
-            click(d.back)
-            node.setCurrentIndex(old_index)
-            click(d.percent)
-            click(d.run)
-            assert d.apply.isEnabled()
-            print("Percent", d.summary.text(), d.apply.text())
-            assert Counter(m.category for m in d.matches) == {"일치": len(rows)}, [
-                (m.line, m.reason) for m in d.matches if m.category != "일치"][:3]
-            d.table.setCurrentItem(d.table.topLevelItem(next(i for i, r in enumerate(rows) if r[6] == "fraction")))
-            capture(d, pictures / "definition.png")
-            click(d.apply)
-
         def verify():
             assert len(editor.rules) == len(editor.rows) == len(expected)
             assert len({(m.target, m.quantity) for m in editor.rows.values()}) == len(rows)
@@ -262,7 +236,14 @@ async def test(endpoint, book, out):
             wb.save(edited)
 
         def approve_excel(dialog):
+            assert len(dialog.selected()) == len(rows)
             capture(dialog, pictures / "standard-review.png")
+            dialog.search.setText("R042 X17")
+            assert sum(not i.isHidden() for i in dialog.items.values()) == 2
+            click(dialog.clear_visible)
+            assert len(dialog.selected()) == len(rows) - 2
+            click(dialog.select_visible)
+            dialog.search.clear()
             click(next(b for b in dialog.findChildren(QPushButton) if b.text() == "매핑 적용"))
 
         open_file(editor.import_button, edited, approve_excel)
@@ -271,31 +252,6 @@ async def test(endpoint, book, out):
         capture(editor, pictures / "standard-results.png")
         editor.tabs.setCurrentIndex(0)
         print("PASS: USDA to standard Excel and back", len(editor.rules))
-        click(editor.undo_button)
-        assert not editor.rules
-        split = book.with_name("계층별_태그_정의서.xlsx")
-        if split.exists():
-            def check_split(d):
-                f = d.form
-                for i in range(f.sheet.count()):
-                    f.sheet.item(i).setCheckState(Qt.CheckState.Checked)
-                f.sheet.setCurrentRow(1)
-                assert f.header.value() == 3 and f.path_type.currentIndex() == f.mode.currentIndex() == 1
-                capture(d, pictures / "split.png")
-                click(d.percent)
-                click(d.run)
-                print("Multi-sheet", d.summary.text(), f.note.text())
-                assert d.accept_count == len(rows) and all(m.category == "일치" for m in d.matches)
-                capture(d, pictures / "joined.png")
-                click(d.apply)
-            open_file(editor.definition_button, split, check_split)
-            verify()
-            click(editor.undo_button)
-            assert not editor.rules
-        open_file(editor.definition_button, book, confirm)
-        if not editor.rules:
-            print([label.text() for label in editor.findChildren(QLabel) if label.isVisible()])
-        verify()
         for text, count in tests.items():
             editor.search.setText(text)
             await asyncio.sleep(.15)
