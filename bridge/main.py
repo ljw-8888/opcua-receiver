@@ -127,20 +127,11 @@ class LiveEditor(tr.Translator):
             parts.append(f"송신 → 변환  {t.from_send(t.converted):.1f} ms")
             if self.mode and shown and shown[0] is t:
                 parts.append(f"송신 → 결과 표  {t.from_send(shown[1]):.1f} ms")
-            parts.append(f"시계 차이 보정  {t.clock.offset:+.3f}초")
-        elif not t.sent:
-            parts.append("서버 송신 시각 미제공")
-        elif not t.clock:
-            parts.append("수신 당시 시계 차이 미확인")
-        else:
-            parts.append("송신 지연 추정 불가")
-        times = (f"KST     원본 {stamp(row.source_timestamp)}     서버 기록 {stamp(server)}"
-                 f"     송신 {stamp(t.sent)}     PC 수신 {stamp(row.received_at)}"
-                 f"     변환 {stamp(self.frame.converted[key])}")
-        self.timing.setText(times + "\n" + "      ".join(parts))
-        self.timing.setToolTip("시각은 각 장비의 기록입니다. 송신 시각에 시계 차이(PC − 서버)를 더해 지연을 추정합니다."
-                               "\n지연은 해당 값을 처음 처리한 기준입니다. 매핑을 수정해도 지연이 늘어나지 않습니다."
-                               "\n결과 표는 변환 결과 탭을 열어 둔 동안 표 데이터를 갱신한 시점입니다.")
+        self.timing.setText("      ".join(parts))
+        self.timing.setToolTip(f"OPC UA (KST)    원본 {stamp(row.source_timestamp)}    서버 기록 {stamp(server)}    송신 {stamp(t.sent)}"
+                               f"\nPC 기록 (KST)    수신 {stamp(row.received_at)}    변환 {stamp(self.frame.converted[key])}"
+                               "\n지연은 이 값을 처음 처리했을 때의 추정치입니다."
+                               "\n‘송신 → 결과 표’는 변환 결과 탭을 열어 둔 동안 측정합니다.")
         self.timing.show()
 
     def refresh(self, snapshot, measurements=None):
@@ -235,9 +226,6 @@ class Bridge(rx.Panel):
         server.addWidget(connection)
         address = QGridLayout(connection)
         transfer(self.tabs.widget(0).layout(), address, {0, 1})
-        self.clock_info = tr.label("", "caption")
-        self.clock_info.setToolTip("서버 응답으로 시계 차이를 추정해 송신 지연 계산에만 반영합니다.")
-        address.addWidget(self.clock_info, 2, 0, 1, address.columnCount())
         address.setColumnStretch(1, 1)
         self.fields["endpoint"].returnPressed.connect(self.controls["connect"].click)
         self.security = QGroupBox("보안 및 인증")
@@ -479,8 +467,6 @@ class Bridge(rx.Panel):
         changed = frame is not None and frame is not self.editor.frame and now >= self.next_draw
         if now >= self.next_status or transition or (changed and self.nav.currentIndex() == self.TAGS):
             self.next_status = now + .5
-            self.clock_info.setText(receiver.clock_message)
-            self.clock_info.setVisible(state == "Connected")
             if self.browser_client is not receiver.client:
                 self.reset_browser()
             self.sync_tree()

@@ -127,7 +127,10 @@ def exercise(p, endpoint, book, out):
     pump(1.15)
     assert "PC 수신" in e.timing.text() and "변환" in e.timing.text()
     wait(lambda: "송신 → 결과 표" in e.timing.text(), 6)
-    assert p.receiver.worker.clock.current and "시계 차이 보정" in e.timing.text()
+    assert p.receiver.worker.clock.current
+    assert not hasattr(p, "clock_info")
+    assert not any(word in e.timing.text() + e.timing.toolTip() for word in ("시계", "보정"))
+    assert "송신 → PC 수신" in e.timing.text() and "PC 기록 (KST)" in e.timing.toolTip()
     print("Clock comparison", p.receiver.clock_message, e.timing.text())
     capture(p, out/"results.png")
     p.save_diagnostics(out/"diagnostics.txt")
