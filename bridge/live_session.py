@@ -198,6 +198,18 @@ class LiveReceiver(Receiver):
 
     async def verify(self, records, registered, progress):
         failed = await browse_selection(self, records, progress)
+        # Only complete previously unknown metadata for addresses discovered by
+        # browsing the connected server. Paths and aliases still need validation.
+        pending = {k for k, r in records.items() if r.get("metadata_pending") is True
+                   and not r["data_type"] and not r["server_unit"] and k in self.catalog.keys}
+        if pending:
+            await self.metadata(pending)
+            records = records.copy()
+            for tag in self.tags:
+                key = tag["identifier"]
+                if key in pending and tag.get("data_type"):
+                    records[key] = dict(records[key], data_type=tag["data_type"],
+                                        server_unit=tag.get("server_unit", ""))
         checked = await check_selection(self, records, registered)
         return failed, checked
 

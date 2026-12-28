@@ -55,7 +55,7 @@ class MappingReview(QDialog):
         self.cross = None
         if report.source != editor.snapshot.source:
             layout.addWidget(text(f"서버 주소가 다릅니다.   Excel  {report.source}\n"
-                                  f"현재 수신 파일  {editor.snapshot.source}", "error"))
+                                  f"현재 서버  {editor.snapshot.source}", "error"))
             self.cross = QCheckBox("두 주소가 같은 서버임을 확인했습니다.")
             self.cross.toggled.connect(self.update_selection)
             layout.addWidget(self.cross)
@@ -170,7 +170,7 @@ class MappingReview(QDialog):
         if self.compact == compact:
             return
         self.compact = compact
-        widths = ((48, 72, 66, 131, 81, 91, 120, 86, 164, 162) if compact else
+        widths = ((48, 72, 98, 131, 81, 91, 120, 124, 164, 162) if compact else
                   (54, 80, 110, 185, 95, 122, 155, 132, 205, 188))
         for column, width in enumerate(widths):
             self.table.setColumnWidth(column, width)
@@ -190,7 +190,7 @@ class MappingReview(QDialog):
         path = sample.path_text if sample else ""
         self.address.setText("     ".join(filter(None, ("  ·  ".join(path.splitlines()), key[2], key[1]))))
         if state == "수신 없음":
-            message = "현재 USDA에 없는 주소입니다. 수신할 태그 목록을 확인하세요."
+            message = "현재 수신 목록에 없는 주소입니다. 수신할 태그를 확인하세요."
         elif state == "원본 변경":
             message = "Excel과 수신한 태그의 정보가 다릅니다. 경로, 자료형과 원본 단위를 확인하세요."
         elif state == "변경 없음":

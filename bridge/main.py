@@ -3,23 +3,25 @@ import asyncio
 import json
 import logging
 import os
+from dataclasses import replace
 from statistics import median
 from pathlib import Path
 import sys
 import time
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import Qt, QTimer, QSettings
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, QTimer, QSettings, Signal
+from PySide6.QtGui import QFont, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout, QGroupBox,
     QHBoxLayout, QLabel, QMessageBox, QPushButton, QStackedWidget, QTabBar,
-    QVBoxLayout, QWidget)
+    QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from live_session import BridgeReceiver
 from subscription_view import SubscriptionView
 import receiver_gui as rx
 import gui as tr
-from project import load_project, save_project
+from project import capture_project, load_project, write_project
+from output_review import ExcelReview, compare_file, describe, output_changes, summary
 
 
 def configure(app, directory=None):
@@ -33,6 +35,7 @@ def configure(app, directory=None):
     app.setFont(QFont("Noto Sans CJK KR", 11))
     app.setStyleSheet(app.styleSheet() + """
         QTabWidget#browser::pane { border: none; background: #f4f7f5; }
+        QWidget#scrollPage { background:#f4f7f5; }
         QTabBar#nav::tab { padding: 9px 20px; color: #40594f; background:#f4f7f5;
             border-bottom:2px solid #d4e0db; }
         QTabBar#nav::tab:selected { font-weight:bold; color:#13563e;
@@ -48,6 +51,9 @@ def configure(app, directory=None):
 
 class LiveEditor(tr.Translator):
     """Reuse the editor and its exact mapping/review/export logic without a file watcher."""
+    changed = Signal()
+    review_dialog = ExcelReview
+
     def __init__(self, receiver):
         self.receiver = receiver
         self.project_label = ""
@@ -55,6 +61,8 @@ class LiveEditor(tr.Translator):
         self.frame = None
         self.shown = {}
         self.originals = {}
+        self.edit_baseline = None
+        self.holding = False
         super().__init__(file_input=False)
         self.setStyleSheet(tr.STYLE)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -64,16 +72,105 @@ class LiveEditor(tr.Translator):
         self.empty.setText("수신 태그를 선택하고 수신을 시작하세요.")
         self.live.setText("수신 대기")
         self.open_json.setText("매핑 JSON 가져오기")
-        self.save_json.setToolTip("현재 매핑만 별도 JSON 파일로 내보냅니다. 프로젝트는 변경되지 않습니다.")
-        self.save_json.menu().actions()[0].setText("다른 이름으로 내보내기…")
+        self.save_json.setToolTip("내보낼 파일을 매번 지정합니다. 프로젝트는 별도로 저장하세요.")
+        self.save_json.setMenu(None)
+        self.save_json.setPopupMode(QToolButton.ToolButtonPopupMode.DelayedPopup)
+        self.compare = tr.button("매핑 비교", lambda: compare_file(self))
+        self.compare.setToolTip("기준 JSON 또는 프로젝트의 측정 대상·항목·단위와 비교합니다. 현재 매핑은 유지됩니다.")
+        self.mapping_toolbar.insertWidget(self.mapping_toolbar.indexOf(self.template_button), self.compare)
+        self.summary.setTextFormat(Qt.TextFormat.RichText)
+        self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse |
+                                             Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.summary.linkActivated.connect(self.focus_issue)
+        self.found.setTextFormat(Qt.TextFormat.RichText)
+        self.found.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse |
+                                           Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.found.linkActivated.connect(lambda _: self.filter.setCurrentIndex(0))
+        self.summary.setToolTip("상태별 개수를 누르면 전체 태그에서 해당 항목을 찾습니다.")
+        self.more = tr.button("", lambda: self.filter.setCurrentIndex(0))
+        self.more.hide()
+        self.table.viewport().layout().addWidget(self.more, 0, Qt.AlignmentFlag.AlignCenter)
         self.timing = tr.label("", "caption")
         self.timing.setWordWrap(True)
         self.timing.hide()
         self.layout().addWidget(self.timing)
         self.controls()
 
+    def save_current(self):
+        if self.save_json.isEnabled():
+            self.save_json_as()
+
+    def changes(self, updated, missing, changed):
+        header, detail = super().changes(updated, missing, changed)
+        diff = output_changes(self.rules, updated)
+        if diff and self.rules:
+            header += "\n화면 항목    " + summary(diff)
+            lines = [f"[{kind}] {describe(a)}  →  {describe(b)}" for kind, a, b in diff]
+            detail = "\n".join(lines) + "\n\n원본 태그별 변경 사항\n" + detail
+        return header, detail
+
+    def show_totals(self, totals):
+        parts = []
+        for name in ("전체 상태", "매핑 완료", "미매핑", "제외", "확인 필요", "매핑 오류"):
+            count = len(self.rows) if name == "전체 상태" else totals[name]
+            title = {"전체 상태": "전체", "매핑 오류": "오류"}.get(name, name)
+            color = "#983310" if name in ("확인 필요", "매핑 오류") else "#16593e"
+            part = f"{title} {count:,}"
+            if count:
+                part = f'<a style="color:{color}" href="{name}">{part}</a>'
+            parts.append(part)
+        self.summary.setText("&nbsp;&nbsp;&nbsp;".join(parts))
+
+    def filter_rows(self, *_):
+        super().filter_rows()
+        if not hasattr(self, "more"):
+            return
+        hidden = self.filtered_out if self.snapshot else {}
+        filtered = bool(hidden and self.search.text().strip())
+        more = filtered and not self.empty.isHidden()
+        self.more.setVisible(more)
+        self.found.setToolTip("")
+        if filtered and not more:
+            self.found.setText(self.found.text() + f'   <a style="color:#985124" href="all">숨김 {sum(hidden.values())}개</a>')
+            self.found.setToolTip("현재 검색어를 유지한 채 모든 상태를 표시합니다.")
+        if more:
+            self.empty.setText("현재 상태 필터에서 제외된 검색 결과가 있습니다.")
+            labels = " · ".join(f"{title} {n}개" for title, n in hidden.items())
+            self.more.setText(f"{labels} 보기")
+
+    def edit_values(self):
+        return tuple(w.text() for w in [*self.inputs, self.input_unit]) + (self.unitless.isChecked(),)
+
+    def edit_row(self):
+        super().edit_row()
+        self.edit_baseline = self.edit_values()
+
+    def mark_edited(self, *_):
+        if self.edit_baseline == self.edit_values():
+            self.form_dirty = False
+            self.message("")
+            self.controls()
+        else:
+            super().mark_edited()
+
+    def hold_draft(self):
+        self.holding = True
+        self.frame = None
+        stopped = replace(self.snapshot, connection="Stopped", publishing=False)
+        self.refresh(stopped, tr.translate(stopped, "Stopped", self.rules))
+        self.message("수신을 중지했습니다. 입력 중인 매핑을 적용하거나 입력을 취소하세요.")
+
     def controls(self):
         super().controls()
+        selected = self.current is not None and self.current in self.rows
+        self.original.setVisible(selected)
+        self.editor.setVisible(selected and not self.mode)
+        if hasattr(self, "compare"):
+            self.compare.setVisible(not self.mode)
+            self.compare.setEnabled(bool(self.rows and not self.form_dirty))
+            self.more.setEnabled(not self.form_dirty)
+            self.found.setEnabled(not self.form_dirty)
+            self.summary.setEnabled(not self.form_dirty)
         self.save_json.setText("매핑 JSON 내보내기")
         names = []
         if self.project_label:
@@ -83,11 +180,7 @@ class LiveEditor(tr.Translator):
         if not names and self.source:
             names.append("새 매핑" + (" (저장 전)" if self.dirty else ""))
         self.map_name.setText("   |   ".join(names))
-
-    def discard(self):
-        if not self.form_dirty and self.project_rules == self.rules:
-            return True
-        return super().discard()
+        self.changed.emit()
 
     def original_tags(self):
         self.originals.update(super().original_tags())
@@ -99,6 +192,7 @@ class LiveEditor(tr.Translator):
 
     def update_source(self):
         super().update_source()
+        self.original.setVisible(self.current is not None and self.current in self.rows)
         if not hasattr(self, "timing"):
             return
         self.show_timing()
@@ -136,7 +230,8 @@ class LiveEditor(tr.Translator):
         super().refresh(snapshot, measurements)
         self.table.show()
         stamp = tr.korea_time(snapshot.published_at)[11:19]
-        label = "변환 시각" if self.status == "Live" else tr.LIVE.get(self.status, self.status)
+        label = "수신 중지 · 마지막 수신값" if self.holding else (
+            "변환 시각" if self.status == "Live" else tr.LIVE.get(self.status, self.status))
         self.live.setText(f"{label}   {stamp} KST")
         self.live.setToolTip(snapshot.source)
 
@@ -144,6 +239,8 @@ class LiveEditor(tr.Translator):
         return super().ask(title, text.replace("USDA", "수신 목록"), ok, details)
 
     def clear_live(self, keep_mapping=True):
+        self.holding = False
+        self.more.hide()
         keep = (self.source, self.rules, self.mapping_path, self.saved_rules, self.dirty, self.recent_path)
         self.frame = None
         self.shown.clear()
@@ -160,6 +257,16 @@ class LiveEditor(tr.Translator):
         self.empty.setText("수신 태그를 선택하고 수신을 시작하세요.")
         self.live.setText("수신 대기")
         self.controls()
+
+
+def scroll_page(widget):
+    # Hidden forms must not dictate the minimum height of other tabs.
+    widget.setObjectName("scrollPage")
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    scroll.setWidget(widget)
+    return scroll
 
 
 def transfer(source, target, rows):
@@ -180,6 +287,11 @@ class Bridge(rx.TagPanel):
         self.setWindowTitle("OPC UA Data Bridge")
         self.resize(1350, 810)
         self.project = None
+        self.project_path = None
+        self.saved_choices = {}
+        self.held = None
+        self.origin = ""
+        self.saving = False
         self.restore_pending = False
         self.next_draw = self.next_status = 0
         self.connection_seen = None
@@ -201,11 +313,15 @@ class Bridge(rx.TagPanel):
             self.nav.addTab(title)
         menu = QHBoxLayout()
         menu.addWidget(self.nav)
-        menu.addStretch()
+        self.project_info = tr.label("", "caption")
+        self.project_info.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.project_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        menu.addWidget(self.project_info, 1)
         self.open_project = QPushButton("프로젝트 열기")
         self.open_project.clicked.connect(self.choose_project)
         self.save_project = QPushButton("프로젝트 저장")
         self.save_project.clicked.connect(self.choose_save)
+        QShortcut("Ctrl+S", self, activated=self.save_project.click)
         menu.addWidget(self.open_project)
         menu.addWidget(self.save_project)
         layout.insertLayout(1, menu)
@@ -213,7 +329,7 @@ class Bridge(rx.TagPanel):
         self.pages = QStackedWidget()
         layout.insertWidget(2, self.pages, 1)
         self.server_page = QWidget()
-        self.pages.addWidget(self.server_page)
+        self.pages.addWidget(scroll_page(self.server_page))
         server = QVBoxLayout(self.server_page)
         server.setContentsMargins(0, 0, 0, 0)
         connection = QGroupBox("OPC UA 서버")
@@ -230,10 +346,9 @@ class Bridge(rx.TagPanel):
         grid.setColumnStretch(5, 1)
         grid.setColumnMinimumWidth(3, 28)
         grid.setVerticalSpacing(10)
-        self.project_info = tr.label("", "caption")
-        self.project_info.setWordWrap(True)
-        server.addWidget(self.project_info)
+        self.update_security()
         self.subscription = SubscriptionView()
+        self.subscription.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         server.addWidget(self.subscription)
         server.addStretch()
         self.open_project.setToolTip("연결 전에 서버 주소와 수신 목록, 매핑 설정을 불러옵니다.")
@@ -257,11 +372,17 @@ class Bridge(rx.TagPanel):
         tags.addLayout(tools)
         self.tabs.tabBar().hide()
         self.tabs.setObjectName("browser")
+        registration = self.tabs.widget(2)
+        self.tabs.removeTab(2)
+        self.tabs.addTab(scroll_page(registration), "태그 직접 등록")
         tags.addWidget(self.tabs, 1)
         self.pages.addWidget(self.editor)
         self.tabs.widget(0).layout().setRowStretch(2, 1)
         self.nav.currentChanged.connect(self.go)
-        self.fields["endpoint"].textEdited.connect(self.drop_pending)
+        self.editor.changed.connect(self.update_controls)
+        self.fields["endpoint"].textChanged.connect(self.update_controls)
+        for name in ("auth", "mode"):
+            self.fields[name].currentTextChanged.connect(self.update_controls)
         self.note.setText("서버 주소를 입력하고 연결하거나 저장한 프로젝트를 여세요.")
         self.note.setWordWrap(True)
         self.go(self.SERVER)
@@ -270,6 +391,13 @@ class Bridge(rx.TagPanel):
     def update_security(self):
         super().update_security()
         self.security_help.setText(self.security_help.text().splitlines()[0])
+        if hasattr(self, "security"):
+            grid = self.security.layout()
+            for i in range(grid.count()):
+                row, col, *_ = grid.getItemPosition(i)
+                if 1 <= row <= 5:
+                    show = self.get("mode") != "None" if col < 4 else self.get("auth") != "Anonymous"
+                    grid.itemAt(i).widget().setVisible(show)
 
     def show_manual(self, checked):
         self.tabs.setCurrentIndex(2 if checked else 0)
@@ -301,14 +429,19 @@ class Bridge(rx.TagPanel):
         self.nav.setTabToolTip(self.MAPPING, "" if self.editor.snapshot else "수신 시작 후 매핑할 수 있습니다.")
         self.nav.setTabToolTip(self.RESULTS, "" if self.editor.snapshot else "수신 시작 후 결과를 확인할 수 있습니다.")
         self.open_project.setEnabled(idle)
-        self.save_project.setEnabled(connected and bool(self.chosen) and not self.busy and not self.editor.form_dirty)
-        self.run_button.setEnabled(connected and bool(self.chosen) and not active and not self.busy)
+        if self.chosen:
+            self.held = None
+        self.update_project_info()
+        self.save_project.setEnabled(bool(self.origin and (self.chosen or self.project or self.held or self.editor.rules))
+                                     and not self.saving and not self.busy and not self.editor.form_dirty)
+        self.run_button.setEnabled(connected and bool(self.chosen) and not active and not self.busy
+                                   and not self.editor.form_dirty)
         self.run_button.setText(f"{len(self.chosen):,}개 수신 시작" if self.chosen and not active else "수신 시작")
         self.reload_branch.setEnabled(connected and not self.busy and self.groups.currentItem() is not None)
         self.nav.setTabEnabled(self.TAGS, not idle)
         for tab in (self.MAPPING, self.RESULTS):
             self.nav.setTabEnabled(tab, self.editor.snapshot is not None)
-        self.controls["pause_receiving"].setEnabled(active and not self.editor.form_dirty)
+        self.controls["pause_receiving"].setEnabled(active)
         self.endpoint_label.setText(self.receiver.url or "")
 
     def invoke(self, fn):
@@ -328,12 +461,18 @@ class Bridge(rx.TagPanel):
         return task
 
     def connect(self):
-        if self.editor.source and self.editor.source != self.get("endpoint").strip():
-            if not self.editor.discard():
-                return
-            self.editor.clear_live(False)
+        endpoint = self.get("endpoint").strip()
+        switching = self.origin and self.origin != endpoint
+        if switching and not self.confirm_leave():
+            return
         super().connect()
-        self.restore_pending = bool(self.project and self.project.endpoint == self.receiver.url)
+        if switching:
+            self.editor.clear_live(False)
+            self.project = self.held = self.project_path = None
+            self.saved_choices = {}
+        self.origin = self.receiver.url
+        self.restore_pending = bool(self.held and self.held.selection["tags"])
+        self.update_controls()
         self.next_status = 0
 
     def rescan(self):
@@ -366,17 +505,27 @@ class Bridge(rx.TagPanel):
     async def pause_receiving(self):
         await super().pause_receiving()
         self.conversion_error = ""
-        self.editor.clear_live()
-        self.nav.setCurrentIndex(self.TAGS)
+        if self.editor.form_dirty and self.editor.snapshot:
+            self.editor.hold_draft()
+        else:
+            self.editor.clear_live()
+            self.nav.setCurrentIndex(self.TAGS)
         self.next_status = 0
         self.update_controls()
 
     async def disconnect(self):
+        held = self.held
+        if not self.closed and self.origin and self.chosen:
+            held = self.working_project()
+        self.restore_pending = False
         await super().disconnect()
+        self.held = held
         self.conversion_error = ""
         self.editor.clear_live()
         self.manual.setChecked(False)
         self.nav.setCurrentIndex(self.SERVER)
+        if self.held and self.held.selection["tags"]:
+            self.note.setText("연결을 해제했습니다. 수신 목록과 매핑은 유지됩니다. 다시 연결하면 태그를 대조합니다.")
         self.next_status = 0
         self.update_controls()
 
@@ -430,6 +579,11 @@ class Bridge(rx.TagPanel):
     def tick(self):
         if self.closed:
             return
+        if self.editor.holding and not self.editor.form_dirty:
+            self.editor.clear_live()
+            self.nav.setCurrentIndex(self.TAGS)
+            self.note.setText("수신을 중지했습니다. 수신 목록과 적용한 매핑은 유지됩니다.")
+            self.update_controls()
         now = time.monotonic()
         receiver = self.receiver
         receiver.pull()
@@ -477,74 +631,176 @@ class Bridge(rx.TagPanel):
                 self.note.setText(f"변환 중지   {exc}")
                 self.state.setText("변환 오류")
 
-    def drop_pending(self):
-        self.project = None
-        self.restore_pending = False
-        self.project_info.clear()
+    def choices(self):
+        if self.held and not self.chosen:
+            return self.held.choices()
+        return {key: (self.manual_selection.get(key, {}).get("metric", ""),
+                      self.manual_selection.get(key, {}).get("unit_override", "")) for key in self.chosen}
+
+    def project_changed(self):
+        if self.editor.form_dirty:
+            return True
+        if not self.project:
+            return bool(self.chosen or self.editor.rules or (self.held and self.held.selection["tags"]))
+        return (self.get("mode") != self.project.mode or self.get("auth") != self.project.auth
+                or self.editor.rules != self.project.rules or self.choices() != self.saved_choices)
+
+    def update_project_info(self):
+        name = self.project_path.name if self.project_path else "새 프로젝트"
+        changed = self.project_changed()
+        count = len(self.held.selection["tags"]) if self.held else len(self.chosen)
+        suffix = (" · 변경됨" if self.project else " · 저장 전") if changed else ""
+        status = f"태그 {count:,}개 · 매핑 {len(self.editor.rules):,}개"
+        if self.held and count:
+            status += " · 대조 전"
+        tip = str(self.project_path or name) + "\n" + status
+        if self.project:
+            tip += f"\n저장된 태그 {len(self.saved_choices):,}개 · 매핑 {len(self.project.rules):,}개"
+        self.project_info.setToolTip(tip)
+        fm = self.project_info.fontMetrics()
+        if self.project_info.width() > fm.horizontalAdvance(name + suffix + status) + 24:
+            suffix += "   " + status
+        width = self.project_info.width() - fm.horizontalAdvance(suffix) - 4
+        self.project_info.setText(fm.elidedText(name, Qt.TextElideMode.ElideMiddle, max(width, 0)) + suffix)
+
+    def working_project(self):
+        mode, auth = self.get("mode"), self.get("auth")
+        if self.held and not self.chosen:
+            return replace(self.held, mode=mode, auth=auth, rules=self.editor.rules.copy())
+        tags = [t for t in self.receiver.tags if t["identifier"] in self.chosen]
+        if len(tags) != len(self.chosen):
+            raise ValueError("수신 목록의 일부 태그를 확인할 수 없습니다. 서버에 다시 연결하세요.")
+        return capture_project(self.origin, mode, auth, tags, self.manual_selection, self.editor.rules)
+
+    def set_baseline(self, project, path):
+        self.project = project
+        self.project_path = Path(path)
+        self.saved_choices = project.choices()
+        self.editor.project_label = "프로젝트   " + self.project_path.name
+        self.editor.project_rules = project.rules.copy()
+        self.editor.controls()
+
+    def confirm_leave(self):
+        if self.saving:
+            self.note.setText("프로젝트를 저장하고 있습니다. 저장 후 다시 시도하세요.")
+            return False
+        if not self.project_changed():
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("프로젝트 변경 사항")
+        box.setText("변경한 프로젝트를 저장하시겠습니까?")
+        detail = "수신 목록과 매핑을 함께 저장합니다."
+        if self.editor.form_dirty:
+            detail += " 입력 중인 매핑도 적용합니다."
+        box.setInformativeText(detail)
+        save = box.addButton("저장", QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton("저장 안 함", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(save)
+        box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() is discard:
+            return True
+        if box.clickedButton() is not save:
+            return False
+        if self.editor.form_dirty:
+            self.editor.apply()
+            if self.editor.form_dirty:
+                return False
+        path = self.project_destination()
+        if not path:
+            return False
+        # Close events and server switches cannot await another Qt/asyncio turn.
+        try:
+            self.write_settings(path)
+            return True
+        except Exception as exc:
+            QMessageBox.warning(self, "프로젝트 저장", str(exc))
+            return False
 
     def choose_project(self):
         path, _ = QFileDialog.getOpenFileName(self, "프로젝트 열기", "", "프로젝트 (*.json)")
         if not path:
             return
         try:
-            project = load_project(path)
-            if not self.editor.discard():
+            load_project(path)
+            if not self.confirm_leave():
                 return
+            # The save prompt may have just updated the same file.
+            project = load_project(path)
             self.editor.clear_live(False)
-            self.drop_pending()
-            self.project = project
+            self.held = project
+            self.origin = project.endpoint
+            self.restore_pending = False
             for field in ("username", "password", "key_password", "certificate", "private_key",
                           "server_certificate", "application_uri"):
                 self.set_field(field, "")
             for field in ("endpoint", "mode", "auth"):
                 self.set_field(field, getattr(project, field))
             self.editor.source = project.endpoint
-            self.editor.project_label = "프로젝트   " + Path(path).name
-            self.editor.project_rules = project.rules.copy()
-            self.editor.rules = project.rules
+            self.editor.rules = project.rules.copy()
             self.editor.saved_rules = project.rules.copy()
+            self.editor.originals.update(project.originals)
             self.editor.suggestions()
+            self.set_baseline(project, path)
             self.nav.setCurrentIndex(self.SERVER)
-            self.project_info.setText(f"{Path(path).name}   ·   수신 태그 {len(project.selection['tags']):,}개   ·   매핑 설정 {len(project.rules):,}개")
             self.note.setText("인증 정보를 확인하고 연결하세요. 서버에서 태그 경로를 다시 확인합니다.")
+            self.update_controls()
         except Exception as exc:
             QMessageBox.warning(self, "프로젝트 열기", str(exc))
 
     async def restore_selection(self):
-        project, client = self.project, self.receiver.client
+        project, client = self.held, self.receiver.client
         if project and client and self.receiver.url == project.endpoint:
             with TemporaryDirectory() as directory:
                 path = Path(directory) / "tags.json"
                 path.write_text(json.dumps(project.selection), encoding="utf-8")
                 await self.list_file("load", path, client)
 
-    def choose_save(self):
-        path, _ = QFileDialog.getSaveFileName(self, "프로젝트 저장", "project.json", "프로젝트 (*.json)")
+    def project_destination(self):
+        if self.origin and self.get("endpoint").strip() != self.origin:
+            if not self.editor.ask("프로젝트 서버 주소",
+                                   f"현재 태그를 수신한 서버 주소로 저장합니다.\n{self.origin}",
+                                   "기존 주소로 저장"):
+                return None
+        name = str(self.project_path or "project.json")
+        path, _ = QFileDialog.getSaveFileName(self, "프로젝트 저장", name, "프로젝트 (*.json)")
         if path:
-            self.invoke(lambda: self.save_settings(Path(path) if Path(path).suffix else Path(path + ".json")))
+            return Path(path) if Path(path).suffix else Path(path + ".json")
+
+    def choose_save(self):
+        if path := self.project_destination():
+            self.saving = True
+            self.update_controls()
+            self.invoke(lambda: self.save_settings(path))
 
     async def save_settings(self, path):
-        keys = self.chosen.copy()
-        client = self.receiver.client
-        if not client or not keys or self.editor.form_dirty:
+        try:
+            keys = self.chosen.copy()
+            client = self.receiver.client
+            if client and keys and self.receiver.state == "Connected":
+                await self.receiver.metadata(keys)
+                if self.receiver.client is not client or keys != self.chosen:
+                    raise ValueError("서버 연결 또는 수신 목록이 변경되었습니다. 다시 저장하세요.")
+            self.write_settings(path)
+        finally:
+            self.saving = False
+            self.update_controls()
+
+    def write_settings(self, path):
+        if self.editor.form_dirty or not self.origin:
             raise ValueError("수신 목록과 매핑 입력을 확인하세요.")
-        await self.receiver.metadata(keys)
-        if self.receiver.client is not client or keys != self.chosen:
-            raise ValueError("서버 연결 또는 수신 목록이 변경되었습니다. 다시 저장하세요.")
-        tags = [t.copy() for t in self.receiver.tags if t["identifier"] in keys]
-        save_project(path, self.receiver.url, self.get("mode"), self.get("auth"),
-                     tags, self.manual_selection, self.editor.rules)
-        self.project = load_project(path)
-        self.editor.project_label = "프로젝트   " + path.name
-        self.editor.project_rules = self.editor.rules.copy()
-        self.editor.controls()
-        self.project_info.setText(f"{path.name}   ·   수신 태그 {len(tags):,}개   ·   매핑 설정 {len(self.editor.rules):,}개")
-        text = f"{path.name} 저장 완료   ·   서버 설정, 수신 태그 {len(tags):,}개, 매핑 설정 {len(self.editor.rules):,}개"
+        project = self.working_project()
+        write_project(path, project)
+        self.set_baseline(project, path)
+        text = (f"{path.name} 저장 완료   ·   수신 태그 {len(project.selection['tags']):,}개"
+                f"   ·   매핑 설정 {len(project.rules):,}개")
         self.note.setText(text)
         self.editor.message(text)
+        self.update_project_info()
 
     def closeEvent(self, event):
-        if not self.editor.discard():
+        if not self.confirm_leave():
             event.ignore()
             return
         self.closed = True

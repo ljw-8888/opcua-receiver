@@ -242,7 +242,8 @@ class Translator(QWidget):
         self.save_json.setMenu(menu)
         self.save_json.clicked.connect(self.save_current)
         files.addWidget(self.save_json, 1, 4)
-        QShortcut("Ctrl+S", self, activated=self.save_current)
+        if file_input:
+            QShortcut("Ctrl+S", self, activated=self.save_current)
 
         bar = QHBoxLayout()
         layout.addLayout(bar)
@@ -256,6 +257,7 @@ class Translator(QWidget):
         self.absent_button.hide()
         bar.addWidget(self.absent_button)
         self.undo_button = button("실행 취소", lambda: self.history(False))
+        self.mapping_toolbar = bar
         self.redo_button = button("다시 실행", lambda: self.history(True))
         for widget, shortcut in ((self.undo_button, "Ctrl+Z"), (self.redo_button, "Ctrl+Y")):
             QShortcut(shortcut, self, activated=lambda b=widget: b.click() if b.isVisible() else None)
@@ -364,6 +366,7 @@ class Translator(QWidget):
             if col == 3:
                 unit_header = QHBoxLayout()
                 unit_header.addWidget(label(name))
+                unit_header.addSpacing(8)
                 unit_header.addStretch()
                 edit.addLayout(unit_header, 1, col)
             else:
@@ -760,6 +763,16 @@ class Translator(QWidget):
             after = 7 if self.mode else 3
             order = (*order[:after], len(widths), *order[after:])
             widths, weights, compact = (*widths, 180), (*weights, 3), (*compact, 148)
+        if not self.file_input:
+            # Keep both the status and the current unit visible on small Bridge windows.
+            key = "bridge_" + key
+            if self.mode:
+                widths = (*widths[:4], 110, *widths[5:])
+                compact = (*compact[:4], 104, *compact[5:])
+            else:
+                order = (*order[:2], 7, *order[2:-1])
+                widths = (*widths[:7], 110, widths[8], *widths[9:])
+                compact = (*compact[:7], 104, compact[8], *compact[9:])
         self.columns.configure(key, widths, weights, order, compact)
         self.table.setHeaderLabels(headers)
     def rebuild(self):
@@ -879,15 +892,18 @@ class Translator(QWidget):
             self.table.sortItems(0, Qt.SortOrder.AscendingOrder)
             self.items = dict(sorted(self.items.items(), key=lambda pair: pair[1].order))
         missing = len(self.rules.keys() - self.snapshot.tags.keys())
-        self.summary.setText(f"전체 {len(self.rows):,}    매핑 완료 {totals['매핑 완료']:,}    미매핑 {totals['미매핑']:,}    "
-                             f"제외 {totals['제외']:,}    확인 필요 {totals['확인 필요']:,}    오류 {totals['매핑 오류']:,}")
-        self.summary.setStyleSheet("color:#983310" if totals["매핑 오류"] else "")
+        self.show_totals(totals)
         for name, count in counts.items():
             self.alerts[name].setText(f"{name} {count:,}개")
             self.alerts[name].setVisible(bool(count))
         self.absent_button.setVisible(bool(missing))
         self.absent_button.setText(f"누락 {missing}개 확인")
         self.filter_rows()
+
+    def show_totals(self, totals):
+        self.summary.setText(f"전체 {len(self.rows):,}    매핑 완료 {totals['매핑 완료']:,}    미매핑 {totals['미매핑']:,}    "
+                             f"제외 {totals['제외']:,}    확인 필요 {totals['확인 필요']:,}    오류 {totals['매핑 오류']:,}")
+        self.summary.setStyleSheet("color:#983310" if totals["매핑 오류"] else "")
 
     def filter_rows(self, *_):
         if not self.snapshot:
@@ -898,10 +914,11 @@ class Translator(QWidget):
         words = search_words(self.search.text())
         category = self.filter.currentText() if self.filter.currentIndex() else ""
         total = 0
+        self.filtered_out = Counter()
         for key, item in self.items.items():
             m, s = self.rows[key], self.snapshot.tags[key]
             same_status = (self.receiving.get(key) if category in RECEIVE_FILTERS else self.category(key))
-            show = key in visible and (not category or category == same_status)
+            show = key in visible
             if show and words:
                 rule = self.rules.get(key)
                 text = " ".join((key[2], s.display_name, s.browse_name, s.server_name,
@@ -912,6 +929,9 @@ class Translator(QWidget):
                     show = any(tuple((n.namespace_uri, n.identifier) for n in route[:len(prefix)]) == prefix
                                and all(contains_word(" ".join(n.name for n in route).casefold(), word) for word in other)
                                for route in s.paths)
+            if show and category and category != same_status:
+                self.filtered_out[self.category(key)] += 1
+                show = False
             item.setHidden(not show)
             if show and len(s.paths) > 1:
                 item.setText(6 if self.mode else 0, location(s, prefix, words))
@@ -1307,7 +1327,7 @@ class Translator(QWidget):
                         self.message(str(err), True)
             return
         before = self.layout_key
-        dialog = MappingReview(self, Path(name).name, report)
+        dialog = self.review_dialog(self, Path(name).name, report)
         try:
             if not dialog.exec():
                 return
@@ -1332,6 +1352,8 @@ class Translator(QWidget):
         self.filter.setCurrentIndex(0)
         self.message(f"매핑 {len(entries):,}개 적용   ·   ‘변환 결과’에서 값을 확인하세요."
                      + ("   설정을 보관하려면 ‘JSON 저장’을 누르세요." if self.dirty else ""))
+
+    review_dialog = MappingReview
 
     def check_import(self, entries, updated):
         outputs = {rule.output for rule in entries.values()}

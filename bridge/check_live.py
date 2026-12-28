@@ -15,6 +15,8 @@ from openpyxl import load_workbook
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "kit-tools"))
 from check_field_workflow import open_file, save, click, capture, NAMES
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QApplication
 
 
 def check_measurements(measurements, snapshot, expected):
@@ -96,6 +98,19 @@ def exercise(p, endpoint, book, out):
     print("Cached branch and server refresh PASS")
     click(p.controls["select_visible"])
     wait(lambda: p.run_button.isEnabled(), 3)
+    # Before the first subscription the catalog has paths but may not have units.
+    p.nav.setCurrentIndex(p.SERVER)
+    click(p.controls["disconnect"])
+    wait(lambda: p.controls["connect"].isEnabled() and p.held is not None)
+    assert len(p.held.selection["tags"]) == n and p.project_changed()
+    click(p.controls["connect"])
+    def restore():
+        return next((btn for btn in p.findChildren(b.QPushButton)
+                     if btn.isVisible() and btn.text() == "목록에 추가"), None)
+    wait(restore)
+    click(restore())
+    wait(lambda: len(p.chosen) == n and p.run_button.isEnabled())
+    print("Reopened uncommitted selection before first subscription PASS")
     click(p.run_button)
     e = p.editor
     wait(lambda: len(e.rows) == n and all(s.quality == "Good" for s in e.snapshot.tags.values()))
@@ -149,7 +164,7 @@ def exercise(p, endpoint, book, out):
     p.nav.setCurrentIndex(p.RESULTS)
     pump(.2)
     measurements = p.get_latest_measurements()
-    print("Mapped", e.summary.text(), Counter(m.status for m in measurements))
+    print("Mapped", Counter(m.status for m in measurements))
     check_measurements(tuple(e.rows.values()), e.snapshot, expected)
     assert not list(out.glob("*.usda"))
     pump(1.15)
@@ -233,7 +248,11 @@ def exercise(p, endpoint, book, out):
     assert not p.receiver.clock_message
     assert view.info is None
     pump(.3)
-    open_file(p.open_project, project)
+    assert p.save_project.isEnabled() and p.project_changed()
+    def discard(dialog):
+        assert dialog.windowTitle() == "프로젝트 변경 사항"
+        click(next(btn for btn in dialog.buttons() if btn.text() == "저장 안 함"))
+    open_file(p.open_project, project, discard)
     assert p.get("endpoint") == endpoint and len(e.rules) == n
     click(p.controls["connect"])
     wait(lambda: any(btn.isVisible() and btn.text()=="목록에 추가" for btn in p.findChildren(b.QPushButton)))
@@ -247,6 +266,163 @@ def exercise(p, endpoint, book, out):
     wait(lambda: view.info and view.info.count == n)
     print("Restored subscription", view.info.summary())
     print("Restart and project restore PASS", len(p.chosen), len(e.rules))
+    review_workflow(p, out)
+
+
+def review_workflow(p, out):
+    """Regressions from the operator review. All writes go to the test folder."""
+    e = p.editor
+    assert not p.project_changed()
+    p.resize(1093, 615)
+    p.nav.setCurrentIndex(p.MAPPING)
+    pump(.25)
+    capture(p, out/"compact.png")
+    assert not e.editor.isVisible()
+    key = next(k for k in e.items if k[2] == "i=32041")
+
+    def compare_legacy(dialog):
+        counts = Counter(dialog.table.topLevelItem(i).text(0)
+                         for i in range(dialog.table.topLevelItemCount()))
+        assert counts["누락"] == counts["추가"] == 34, counts
+        capture(dialog, out/"compare-server.png")
+        dialog.kind.setCurrentText("누락")
+        dialog.search.setText("MassFlow")
+        assert sum(not dialog.table.topLevelItem(i).isHidden()
+                   for i in range(dialog.table.topLevelItemCount())) == 13
+        dialog.accept()
+    old = Path(__file__).resolve().parents[1]/"translator"/"test-server"/"test-server-mapping.json"
+    open_file(e.compare, old, compare_legacy)
+    assert not p.project_changed()
+    print("Read-only comparison against legacy server PASS")
+
+    def enter(field, text):
+        field.setFocus()
+        field.selectAll()
+        if text:
+            field.insert(text)
+        else:
+            field.backspace()
+        pump(.1)
+
+    e.table.setCurrentItem(e.items[key])
+    assert e.editor.isVisible()
+    enter(e.inputs[1], "Pressure2")
+    assert e.form_dirty and p.project_changed()
+    enter(e.inputs[1], "Pressure")
+    assert not e.form_dirty and not p.project_changed()
+    enter(e.inputs[2], "")
+    enter(e.input_unit, "")
+    click(e.apply_button)
+    wait(lambda: e.rows[key].status == "Unit unknown")
+    p.nav.setCurrentIndex(p.RESULTS)
+    e.search.setText("X17")
+    pump(.25)
+    assert "숨김 1개" in e.found.text()
+    e.search.setText("i=32041")
+    pump(.3)
+    assert e.more.isVisible() and "확인 필요 1개" in e.more.text()
+    capture(p, out/"hidden.png")
+    click(e.more)
+    assert not e.items[key].isHidden()
+    e.summary.linkActivated.emit("확인 필요")
+    assert e.filter.currentText() == "확인 필요" and not e.search.text()
+    pump(.2)
+    capture(p, out/"unit.png")
+    assert e.table.columnWidth(4) >= 104
+    e.summary.linkActivated.emit("전체 상태")
+    p.nav.setCurrentIndex(p.MAPPING)
+    click(e.undo_button)
+    wait(lambda: e.rows[key].status == "Live")
+    print("Draft reset, hidden matches, status links PASS", p.size().toTuple())
+
+    e.table.setCurrentItem(e.items[key])
+    enter(e.inputs[1], "Line Pressure")
+    click(p.controls["pause_receiving"])
+    wait(lambda: not p.get_latest_measurements() and e.holding)
+    assert e.form_dirty and e.inputs[1].text() == "Line Pressure"
+    capture(p, out/"draft.png")
+    click(e.apply_button)
+    wait(lambda: not e.holding and p.run_button.isEnabled())
+    assert e.rules[key].quantity == "Line Pressure"
+    click(p.run_button)
+    wait(lambda: len(e.rows) == 112 and e.rows[key].status == "Live")
+    p.nav.setCurrentIndex(p.MAPPING)
+    pump(.2)
+    assert e.rows[key].quantity == "Line Pressure"
+
+    def show_comparison(dialog):
+        assert dialog.table.topLevelItemCount() == 1
+        assert dialog.table.topLevelItem(0).text(0) == "명칭 변경"
+        capture(dialog, out/"compare.png")
+        dialog.accept()
+    open_file(e.compare, out/"project.json", show_comparison)
+    assert e.rules[key].quantity == "Line Pressure"
+    def inspect_excel(dialog):
+        assert dialog.compare.isVisible() and "명칭 변경 1개" in dialog.compare.text()
+        capture(dialog, out/"changed-excel.png")
+        click(dialog.clear_visible)
+        assert not dialog.compare.isVisible()
+        dialog.reject()
+    open_file(e.import_button, out/"filled.xlsx", inspect_excel)
+    assert e.rules[key].quantity == "Line Pressure"
+    with patch.object(e, "save_path", return_value=out/"revision.json"):
+        click(e.save_json)
+    with patch.object(e, "save_path", return_value=None) as choose_again:
+        click(e.save_json)
+        choose_again.assert_called_once()
+    assert p.project_changed() and not e.dirty
+    print("Stop during edit, comparison, explicit JSON destination PASS")
+
+    p.nav.setCurrentIndex(p.RESULTS)
+    pump(.2)
+    p.receiver.loop.call_soon_threadsafe(p.receiver.worker.client.disconnect_socket)
+    wait(lambda: p.receiver.state == "Reconnecting" and len(p.get_latest_measurements()) == 112)
+    assert all(m.status == "Reconnecting" and m.value is None for m in p.get_latest_measurements())
+    wait(lambda: p.receiver.connections >= 2 and sum(m.status == "Live" for m in p.get_latest_measurements()) == 112, 22)
+    assert e.rules[key].quantity == "Line Pressure"
+    print("Interrupted client, invalidated values and live recovery PASS")
+
+    click(p.controls["pause_receiving"])
+    wait(lambda: p.run_button.isEnabled())
+    click(p.chosen_view)
+    pump(.15)
+    p.search.setText("i=32041")
+    wait(lambda: len(p.displayed_keys()) == 1)
+    click(p.controls["deselect_visible"])
+    wait(lambda: len(p.chosen) == 111)
+    p.search.clear()
+    p.nav.setCurrentIndex(p.SERVER)
+    p.resize(1350, 810)
+    pump(.3)
+    assert "변경됨" in p.project_info.text() and "태그 111개" in p.project_info.toolTip()
+    click(p.controls["disconnect"])
+    wait(lambda: p.controls["connect"].isEnabled())
+    assert p.save_project.isEnabled() and p.project_changed()
+    assert p.held and len(p.held.selection["tags"]) == 111
+    capture(p, out/"offline.png")
+    def answer(label):
+        box = QApplication.activeModalWidget()
+        click(next(btn for btn in box.buttons() if btn.text() == label))
+    QTimer.singleShot(80, lambda: answer("취소"))
+    assert not p.close() and not p.closed
+    with patch.object(b.QFileDialog, "getSaveFileName", return_value=(str(out/"offline.json"), "")):
+        click(p.save_project)
+    wait(lambda: (out/"offline.json").exists())
+    offline = b.load_project(out/"offline.json")
+    assert len(offline.selection["tags"]) == 111 and len(offline.rules) == 112
+    assert offline.rules[key].quantity == "Line Pressure"
+    assert not p.project_changed()
+    click(p.controls["connect"])
+    def add():
+        return next((btn for btn in p.findChildren(b.QPushButton) if btn.isVisible() and btn.text()=="목록에 추가"), None)
+    wait(add)
+    click(add())
+    wait(lambda: len(p.chosen) == 111 and p.run_button.isEnabled())
+    assert not p.project_changed()
+    click(p.run_button)
+    wait(lambda: sum(m.status == "Live" for m in p.get_latest_measurements()) == 111)
+    assert not any(m.identifier == key[2] for m in p.get_latest_measurements())
+    print("Offline save, cancel close, restore 111 selected / 112 rules PASS")
 
 
 if __name__ == "__main__":
@@ -263,7 +439,7 @@ if __name__ == "__main__":
         pump(.15)
         exercise(panel, endpoint, book, out)
     finally:
-        print("Last state",panel.note.text(),panel.editor.summary.text())
+        print("Last state",panel.note.text(),len(panel.editor.rows))
         capture(panel, out/"final.png")
         loop.run_until_complete(panel.shutdown())
         loop.close()

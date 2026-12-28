@@ -98,7 +98,7 @@ def _routes(tag):
              for n in route] for route in tag.get("paths", ())]
 
 
-def save_selection(path, endpoint, tags, overrides):
+def selection_data(endpoint, tags, overrides):
     rows = []
     for tag in tags:
         override = overrides.get(tag["identifier"], {})
@@ -106,9 +106,13 @@ def save_selection(path, endpoint, tags, overrides):
         row = {k: tag.get(k, "") for k in ("namespace_uri", "node_id", "browse_name", "data_type", "server_unit")}
         row.update(routes=_routes(tag), alias=override.get("metric", ""), unit_override=override.get("unit_override", ""))
         rows.append(row)
+    return dict(version=1, endpoint=endpoint, tags=rows)
+
+
+def save_selection(path, endpoint, tags, overrides):
+    data = selection_data(endpoint, tags, overrides)
     with new_file(path, ".json") as temp:
-        temp.write_text(json.dumps(dict(version=1, endpoint=endpoint, tags=rows),
-                                   ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def load_selection(path, endpoint):
