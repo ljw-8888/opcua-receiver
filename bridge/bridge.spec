@@ -25,13 +25,24 @@ bindings = ["pxr." + name + "._" + name.lower() for name in ("Ar", "Gf", "Plug",
 pxr = Path(get_package_paths("pxr")[1])
 if sys.platform == "win32":
     usd_libs = [(str(pxr / name), "pxr") for name in ("usd_ms.dll", "tbb.dll")]
-    bindings.append("win32com.client")
 else:
     usd_libs = [(str(p), "usd_core.libs") for p in (pxr.parent / "usd_core.libs").glob("*.so*")]
 shared = root.parent / "exts" / "hd.opcua.receiver" / "hd_opcua_receiver"
 a = Analysis([str(bridge / "main.py")], datas=assets, binaries=usd_libs,
              pathex=[str(root), str(shared), str(ext), str(root.parent / "translator"), str(bridge)], hiddenimports=bindings,
-             excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick"])
+             # The separate Receiver can drive a live Excel window via COM.
+             # Bridge only reads and writes xlsx files with openpyxl.
+             excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick",
+                       "win32com", "pythoncom", "win32ui", "pywin"])
+if sys.platform == "win32":
+    # Keep USD's own DLL directory. Dependency scanning may collect the
+    # exact same files a second time at the top level of the bundle.
+    sources = {Path(dest): src for dest, src, _ in a.binaries}
+    omit = {Path("PySide6/opengl32sw.dll")}  # QWidget raster UI, no OpenGL views
+    for name in ("usd_ms.dll", "tbb.dll"):
+        if Path(name) in sources and sources[Path(name)] == sources.get(Path("pxr") / name):
+            omit.add(Path(name))
+    a.binaries = [item for item in a.binaries if Path(item[0]) not in omit]
 exe = EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [],
           name="OPCUA-Data-Bridge", icon=icon if sys.platform == "win32" else None,
           console=False, upx=False)
