@@ -5,16 +5,22 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-if not getattr(sys, "frozen", False):
-    root = Path(__file__).resolve().parents[1]
-    sys.path[:0] = [str(root / part) for part in (
-        "opcua-test", "translator", "exts/hd.usda.translator",
-        "exts/hd.opcua.receiver/hd_opcua_receiver")]
+if __package__ == "hd_opcua_bridge.core":
+    from .telemetry import Snapshot, Sample, _paths
+    from .tag_schema import tag_name, VALUE_TYPE_NAMES
+    from .receiver import address_key
+    from .tag_files import apply_override
+else:
+    if not getattr(sys, "frozen", False):
+        root = Path(__file__).resolve().parents[1]
+        sys.path[:0] = [str(root / part) for part in (
+            "opcua-test", "translator", "exts/hd.usda.translator",
+            "exts/hd.opcua.receiver/hd_opcua_receiver")]
 
-from hd_usda_translator.telemetry import Snapshot, Sample, _paths
-from tag_schema import tag_name, VALUE_TYPE_NAMES
-from receiver import address_key
-from tag_files import apply_override
+    from hd_usda_translator.telemetry import Snapshot, Sample, _paths
+    from tag_schema import tag_name, VALUE_TYPE_NAMES
+    from receiver import address_key
+    from tag_files import apply_override
 
 # Browse paths and tag identities rarely change between successive samples.
 paths_for = lru_cache(maxsize=8192)(_paths)

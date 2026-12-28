@@ -1,0 +1,125 @@
+"""Exercise the same Bridge core as the extension with no Omniverse or OPC UA host."""
+import asyncio
+from dataclasses import asdict, replace
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "exts/hd.opcua.bridge"))
+sys.path.append(str(ROOT / "bridge"))
+
+import hd_opcua_bridge as api
+from hd_opcua_bridge.controller import Bridge, category, search_rows
+from hd_opcua_bridge.core.bridge_engine import memory_snapshot
+from hd_opcua_bridge.core.live_session import Frame
+from hd_opcua_bridge.core.mapping import make_rule
+from hd_opcua_bridge.core.measurements import translate
+from hd_opcua_bridge.core.project import load_project
+from hd_opcua_bridge.core.tag_catalog import address_key
+from hd_opcua_bridge.core import workbook
+from test_equivalence import tag, URL
+from bridge_engine import memory_snapshot as desktop_snapshot
+from hd_usda_translator.measurements import translate as desktop_translate
+from hd_usda_translator.mapping import make_rule as desktop_rule
+
+
+def mapped(snapshot, fn):
+    return {key: fn(s, f"Stream {index}", "Ratio", "%", input_unit="fraction")
+            for index, (key, s) in enumerate(snapshot.tags.items())}
+
+
+class BridgeChecks(unittest.TestCase):
+    def test_memory_matches_windows(self):
+        tags = [tag(i) for i in range(500)]
+        snapshot = memory_snapshot(URL, "Connected", tags)
+        desktop = desktop_snapshot(URL, "Connected", tags)
+        rules = mapped(snapshot, make_rule)
+        rows = translate(snapshot, "Live", rules)
+        expected = desktop_translate(desktop, "Live", mapped(desktop, desktop_rule))
+        self.assertEqual([asdict(m) for m in rows], [asdict(m) for m in expected])
+        self.assertEqual(rows[0].value, 0)
+        self.assertEqual(len({m.namespace_uri for m in rows}), 3)
+        self.assertEqual(len({len(s.paths[0]) for s in snapshot.tags.values()}), 9)
+        frame = Frame(None, rules, snapshot, rows, {}, {})
+        result, counts, hidden = search_rows(frame, "Stream 1 Ratio")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(counts["매핑 완료"], 500)
+        self.assertEqual(hidden, 0)
+        self.assertTrue(all(m.value is None for m in translate(snapshot, "Reconnecting", rules)))
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "sample.xlsx"
+            workbook.template(file, snapshot, rules)
+            self.assertEqual(workbook.read_template(file, snapshot, {}), rules)
+
+    def test_duplicate_and_stale(self):
+        snapshot = memory_snapshot(URL, "Connected", [tag(1), tag(2)])
+        rules = mapped(snapshot, make_rule)
+        a, b = rules
+        rules[b] = replace(rules[b], target=rules[a].target)
+        self.assertTrue(all(m.value is None and category(m) == "오류"
+                            for m in translate(snapshot, "Live", rules)))
+        rules[b] = replace(rules[b], target="Other", signature="0"*64, route_signatures=())
+        m = translate(snapshot, "Live", rules)[1]
+        self.assertIsNone(m.value)
+        self.assertEqual(category(m), "확인 필요")
+
+    def test_no_stale_provider(self):
+        self.assertEqual(api.get_latest_measurements(), ())
+
+
+class Projects(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "test.project.json"
+        self.b = Bridge(asyncio.get_running_loop())
+        self.b.endpoint = URL
+
+    async def asyncTearDown(self):
+        await self.b.shutdown()
+        self.assertFalse(self.b.rx.thread.is_alive())
+        self.temp.cleanup()
+
+    async def test_unconfirmed_offline_selection(self):
+        b = self.b
+        raw = dict(namespace_uri="urn:example", node_id="i=4", routes=[], browse_name="A1",
+                   server_unit="", data_type="Double", alias="", unit_override="")
+        b.records = {address_key("urn:example", "i=4"): raw}
+        b.needs_review = True
+        b.save(self.path)
+        b.load(self.path)
+        self.assertEqual(len(b.records), 1)
+        self.assertFalse(b.dirty)
+        self.assertFalse(b.active)
+        with self.assertRaises(ValueError):
+            await b.connect("opc.tcp://other.invalid:4840", {})
+        b.needs_review = False
+        self.assertTrue(b.dirty)
+        b.save(self.path)
+        self.assertFalse(load_project(self.path).choices())
+
+    async def test_credentials_not_persisted(self):
+        self.b.mode, self.b.auth = "Basic256Sha256 / SignAndEncrypt", "Username / Password"
+        self.b.save(self.path)
+        p = self.path.read_text(encoding="utf8")
+        for key in ("password", "username", "key_password", "certificate"):
+            self.assertNotIn(f'"{key}"', p)
+        self.assertEqual(load_project(self.path).auth, self.b.auth)
+
+    async def test_duplicate_import_is_atomic(self):
+        snap = memory_snapshot(URL, "Connected", [tag(1), tag(2)])
+        rules = mapped(snap, make_rule)
+        a, b = rules
+        self.b.apply(rules)
+        with self.assertRaises(ValueError):
+            self.b.set_rule(a, replace(rules[a], target=rules[b].target))
+        self.assertEqual(self.b.rules, rules)
+        self.b.history()
+        self.assertFalse(self.b.rules)
+        self.b.history(True)
+        self.assertEqual(self.b.rules, rules)
+
+
+if __name__ == "__main__":
+    unittest.main()

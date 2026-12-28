@@ -1,0 +1,19 @@
+[package]
+title = "OPC UA Data Bridge"
+description = "Browse OPC UA tags, review mappings and read the latest measurements in Kit."
+version = "0.1.0"
+category = "Visualization"
+readme = "docs/README.md"
+
+[dependencies]
+"omni.ui" = {}
+"omni.kit.async_engine" = {}
+"omni.kit.window.filepicker" = {}
+"omni.kit.menu.utils" = {}
+
+[[python.module]]
+name = "hd_opcua_bridge.extension"
+
+[settings.app.font]
+customRegionFiles = ["${hd.opcua.bridge}/../hd.opcua.receiver/data/hangul.txt"]
+customFontPath = "${hd.opcua.bridge}/../hd.opcua.receiver/data/NotoSansCJK-Regular.ttc"

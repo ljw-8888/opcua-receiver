@@ -7,13 +7,20 @@ import logging
 import time
 from threading import Thread
 
-from bridge_engine import capture, memory_snapshot
-from clock_sync import ServerClock, Timing, publish_time
-from subscription_info import SubscriptionCapture
-from hd_usda_translator.measurements import translate
-from receiver import Receiver, address_key, validate_endpoint, validate_security
-from tag_files import browse_selection, check_selection
-
+if __package__ == "hd_opcua_bridge.core":
+    from .bridge_engine import capture, memory_snapshot
+    from .clock_sync import ServerClock, Timing, publish_time
+    from .subscription_info import SubscriptionCapture
+    from .measurements import translate
+    from .receiver import Receiver, address_key, validate_endpoint, validate_security
+    from .tag_files import browse_selection, check_selection
+else:
+    from bridge_engine import capture, memory_snapshot
+    from clock_sync import ServerClock, Timing, publish_time
+    from subscription_info import SubscriptionCapture
+    from hd_usda_translator.measurements import translate
+    from receiver import Receiver, address_key, validate_endpoint, validate_security
+    from tag_files import browse_selection, check_selection
 
 @dataclass(frozen=True)
 class Frame:

@@ -1,0 +1,14 @@
+[package]
+title = "Bridge Measurement Example"
+description = "Show measurements in the active viewport using the public OPC UA Data Bridge API."
+version = "0.1.0"
+category = "Examples"
+readme = "docs/README.md"
+
+[dependencies]
+"hd.opcua.bridge" = {}
+"omni.kit.viewport.utility" = {}
+"omni.ui" = {}
+
+[[python.module]]
+name = "hd_opcua_bridge_example"

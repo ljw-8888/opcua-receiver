@@ -2,18 +2,18 @@
 
 “이 레포가 뭐야?” 또는 “레포 분석해줘”라는 요청에는 아래 정도로 소개한다.
 
-> OPC UA 서버에서 태그를 골라 압력·온도 같은 값을 받는 수신기입니다. Windows에서는 Data Bridge로 수신과 매핑을 한 번에 처리합니다. 원본 Excel이나 USDA가 필요하면 Windows·Ubuntu 수신기를 사용합니다. Omniverse에서는 Kit 수신기가 저장한 USDA를 Translator가 읽습니다. 그래픽팀은 같은 Kit 앱에서 Translator의 함수를 호출해 자기 화면에 쓸 측정값을 받습니다.
+> OPC UA 서버에서 태그를 골라 압력·온도 같은 값을 받는 수신기입니다. Windows에서는 Data Bridge로 수신과 매핑을 한 번에 처리합니다. 원본 Excel이나 USDA가 필요하면 Windows·Ubuntu 수신기를 사용합니다. Omniverse에서는 Kit Bridge가 수신과 변환을 담당합니다. 같은 Kit 앱의 그래픽 확장에서 함수를 호출해 측정값을 받습니다. USDA 파일을 사용할 때는 Kit 수신기와 Translator를 함께 실행합니다.
 
 시험 서버와 수신기, Translator, 값을 보여주는 예제 배지까지 구현돼 있다. 설비별 화면에서 압력을 어디에 표시할지, 값에 따라 배관 색이나 입자 속도를 어떻게 바꿀지는 그래픽팀이 정한다.
 
 첫 소개 뒤에는 아래 두 질문을 제안한다.
 
 - [Omniverse 없이 내 PC에서 압력값 하나만 받아 보려면?](opcua-test/receiver-guide.md)
-- [Omniverse에서 쓰려면 어떤 확장을 어떻게 설치해?](README.md#omniverse-kit에서-시작하기)
+- [Omniverse에서 쓰려면 어떤 확장을 어떻게 설치해?](exts/hd.opcua.bridge/docs/README.md#설치)
 
 그래픽팀도 다음 작업을 떠올릴 수 있도록 소개 끝에 한마디 덧붙인다.
 
-> 그래픽 확장을 개발하신다면 “Translator에서 특정 배관의 압력을 받아 화면에 표시하려면 어떻게 해?”라고 물어보세요. 어떤 함수를 호출하고, 받은 측정값에서 해당 배관의 압력을 찾아 화면을 갱신하는지 코드 예제로 설명해 드립니다.
+> 그래픽 확장을 개발하신다면 “Bridge에서 특정 배관의 압력을 받아 화면에 표시하려면 어떻게 해?”라고 물어보세요. 어떤 함수를 호출하고, 받은 측정값에서 해당 배관의 압력을 찾아 화면을 갱신하는지 코드 예제로 설명해 드립니다.
 
 사용자가 구체적으로 물으면 소개를 되풀이하지 않고 그 질문부터 답한다. 조작을 설명할 때는 **어느 메뉴를 누르는지와 성공하면 무엇이 보이는지**를 한 쌍으로 알려준다. 끝에는 사용자가 확인한 지점에서 이어갈 질문을 한두 개 제안한다. 아래 질문들을 한꺼번에 보여줄 필요는 없다.
 
@@ -32,12 +32,15 @@
 | Excel과 USDA 중 무엇을 선택해? | Excel은 선택한 태그의 최신값을 시트에서 대조할 때 쓴다. 기본 저장 주기는 5초다. 원본을 Excel에서 열어 저장이 지연되면 닫고 **Excel 저장값 보기**를 이용한다. Translator와 연동할 때는 데스크톱에서 **USDA (.usda)**, Kit에서 **USD (.usda)**를 고른다. 기본은 1초이며, 기존 폴더에 `telemetry.usda`처럼 파일명까지 지정한다. [저장 방법](opcua-test/receiver-guide.md) |
 | Windows에서 태그를 매핑하려면? | **USDA 열기**로 수신 파일을 연다. **태그 매핑**에서 원본 경로와 NodeId를 확인하고 측정 대상·측정 항목·출력 단위를 지정한다. **매핑 적용**을 누르면 **변환 결과**에서 값과 단위를 확인할 수 있다. 행을 선택하면 하단에 원본 수신값이 보인다. **전체 상태**를 고르면 제외·미매핑 태그도 보인다. [매핑 가이드](translator/README.md) |
 | 매핑을 저장할 때는 어떤 파일을 써? | **JSON 저장**은 Windows와 Kit에서 다시 불러올 설정이다. **매핑 Excel 만들기**로 수신 태그를 내보내고 측정 대상·항목·단위를 직접 입력한다. **매핑 Excel 불러오기**에서 반영할 행만 체크하고 **매핑 적용**을 누른다. **변환 결과 내보내기 (Excel)**은 그 시점의 값을 확인할 때 쓴다. 수신기의 태그 목록 JSON과 Translator의 매핑 JSON은 용도가 다르다. |
-| Kit에는 어떤 폴더를 등록해? | 수신기와 Translator를 함께 쓰려면 저장소를 복제한다. 같은 PC의 Kit 앱에서 **Window → Extensions → 톱니바퀴 → Extension Search Paths**에 저장소의 `exts` 폴더를 추가한다. `hd.opcua.receiver`와 `hd.usda.translator`를 켜면 **Window**에 **OPC UA Settings**와 **Live USDA Translator**가 보인다. [경로 예와 설치 순서](README.md#omniverse-kit에서-시작하기) |
+| Kit에서 Windows 프로젝트를 어떻게 열어? | [Kit Bridge](exts/hd.opcua.bridge/docs/README.md)를 켠다. **Window → OPC UA Data Bridge → 프로젝트 열기**에서 Windows 프로젝트 JSON을 고르면 서버 주소가 표시된다. **연결 → 목록에 추가 → 수신 시작** 후 **변환 결과**에서 확인한다. 실제 Kit 창과 뷰포트는 시험 전이므로 Windows 시험 결과와 구분한다. |
+| USDA를 쓰는 Kit에는 어떤 폴더를 등록해? | 수신기와 Translator를 함께 쓰려면 저장소를 복제한다. 같은 PC의 Kit 앱에서 **Window → Extensions → 톱니바퀴 → Extension Search Paths**에 저장소의 `exts` 폴더를 추가한다. `hd.opcua.receiver`와 `hd.usda.translator`를 켜면 **Window**에 **OPC UA Settings**와 **Live USDA Translator**가 보인다. [경로 예와 설치 순서](README.md#omniverse-kit에서-시작하기) |
 | 지금 서버 없이도 확인할 수 있어? | Translator의 **Open USDA...**로 [저장된 예제](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Load JSON...**에서 [예제 매핑](exts/hd.usda.translator/docs/examples/telemetry-mapping.json)을 고른다. 수신을 끝낸 파일이라 배지의 `Stopped`가 정상이다. **View source**로 1번 배관의 저장된 압력 `4.575 barG`를 본다. 실시간 시험에서는 수신기가 계속 갱신 중인 파일을 연다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) |
 
 예를 들어 이제 막 연결했다면 “압력 하나만 골라 Excel에 저장하려면?”으로 이어간다. 배지에서 압력을 확인했다면 “같은 값을 우리 배관 옆에 띄우려면?”이 다음 질문이다.
 
 ## 그래픽 확장에서 값을 가져오는 방법을 물으면
+
+Kit Bridge를 쓰는 경우 [Bridge 연동 예제](exts/hd.opcua.bridge/docs/README.md#그래픽-확장에서-읽기)를 기준으로 설명한다. 그래픽 확장의 의존성은 `hd.opcua.bridge`, 함수는 `from hd_opcua_bridge import get_latest_measurements`다. Bridge가 구독과 변환을 담당하므로 프로젝트를 열고 수신을 시작하면 된다. 아래의 대상·항목을 이용한 화면 연결 방식은 두 경로가 같다. USDA를 사용하는 경우에는 아래 Translator의 모듈명과 파일 절차를 따른다.
 
 ### 압력 태그 하나가 화면까지 가는 과정
 

@@ -1,0 +1,325 @@
+"""State shared by the Kit window, the graphics API and headless integration tests."""
+import asyncio
+from collections import Counter
+from pathlib import Path
+from statistics import median
+
+from .core import mapping, project, tag_files
+from .core.connection_diagnostics import ConnectionLog
+from .core.display_format import search_words
+from .core.live_session import BridgeReceiver
+from .core.tag_catalog import ROOT_NODE, contains_word, matches
+from .core.receiver import validate_endpoint
+
+
+class DiagnosticLog(ConnectionLog):
+    def checkpoint(self):
+        # Diagnostics remain in memory until the operator explicitly exports them.
+        pass
+
+
+def category(m):
+    if m.status == "Excluded":
+        return "제외"
+    if m.status == "Unmapped":
+        return "미매핑"
+    if m.status in ("Mapping changed", "Check unit", "Unit unknown"):
+        return "확인 필요"
+    if m.status == "Duplicate":
+        return "오류"
+    return "매핑 완료" if m.target else "미매핑"
+
+
+def by_key(frame):
+    if not frame or not frame.snapshot:
+        return {}
+    return {(frame.snapshot.source, m.namespace_uri, m.identifier): m for m in frame.measurements}
+
+
+def search_rows(frame, words="", state="", scope=None):
+    result, totals, hidden = [], Counter(), 0
+    for key, m in by_key(frame).items():
+        sample = frame.snapshot.tags[key]
+        group = category(m)
+        totals[group] += 1
+        if scope is not None and key not in scope:
+            continue
+        desc = frame.rules.get(key)
+        text = " ".join((sample.path_text, sample.display_name, sample.browse_name, sample.server_name,
+                         key[1], key[2], m.target, m.quantity, m.unit, desc.description if desc else "")).casefold()
+        # Keep a number attached to its label. "Stream 1" must not match
+        # Stream 10 just because a parent folder happens to be called "층1".
+        tokens = search_words(words)
+        fields = " ".join((m.target, m.quantity)).casefold().split()
+        adjacent = ((a, b) for a, b in zip(tokens, tokens[1:]) if b.isdecimal() and a in fields)
+        if any((a, b) not in zip(fields, fields[1:]) for a, b in adjacent):
+            continue
+        if not all(contains_word(text, word) for word in tokens):
+            continue
+        if state and state != group:
+            hidden += 1
+        else:
+            result.append(key)
+    return result, totals, hidden
+
+
+class Bridge:
+    def __init__(self, loop):
+        self.log = DiagnosticLog(None)
+        self.rx = BridgeReceiver(loop, self.log)
+        self.endpoint = ""
+        self.mode, self.auth = "None", "Anonymous"
+        self.project_path = None
+        self.records = {}
+        self._baseline = None
+        self.chosen = set()
+        self.overrides = {}
+        self.registered = {}
+        self.rules = {}
+        self.saved_originals = {}
+        self.undo_stack, self.redo_stack = [], []
+        self.progress = ""
+        self.closed = False
+        self.pending = None
+        self.needs_review = False
+        self.baseline()
+
+    @property
+    def connected(self):
+        return self.rx.state == "Connected" and self.rx.client is not None
+
+    @property
+    def active(self):
+        return bool(self.rx.selected)
+
+    @property
+    def tags(self):
+        return {t["identifier"]: t for t in self.rx.tags}
+
+    def latest(self):
+        frame = self.rx.frame
+        return frame.measurements if not self.closed and frame else ()
+
+    def frame(self):
+        frame = self.rx.frame
+        if not frame or not frame.snapshot:
+            raise ValueError("실시간 수신값을 확인한 후 다시 시도하세요.")
+        return frame
+
+    def _state(self):
+        if self.needs_review:
+            choices = {k: (r["alias"], r["unit_override"]) for k, r in self.records.items()}
+        else:
+            choices = {k: (self.overrides.get(k, {}).get("metric", ""),
+                           self.overrides.get(k, {}).get("unit_override", "")) for k in self.chosen}
+        return self.endpoint, self.mode, self.auth, choices, self.rules
+
+    def baseline(self):
+        self._baseline = self._state()
+
+    @property
+    def dirty(self):
+        return self._state() != self._baseline
+
+    def require_idle(self):
+        if self.rx.worker:
+            raise ValueError("먼저 서버 연결을 해제하세요.")
+
+    def load(self, path):
+        self.require_idle()
+        data = project.load_project(path)
+        self.reset()
+        self.endpoint, self.mode, self.auth = data.endpoint, data.mode, data.auth
+        self.project_path = Path(path)
+        self.records = {tag_files.address_key(r["namespace_uri"], r["node_id"]): r
+                        for r in data.selection["tags"]}
+        self.needs_review = bool(self.records)
+        self.rules, self.saved_originals = data.rules, data.originals
+        self.baseline()
+
+    def reset(self):
+        self.require_idle()
+        self.endpoint, self.mode, self.auth = "", "None", "Anonymous"
+        self.project_path = None
+        self.records, self.chosen, self.overrides, self.registered = {}, set(), {}, {}
+        self.rules, self.saved_originals = {}, {}
+        self.needs_review = False
+        self.pending = None
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.baseline()
+
+    def export_project(self):
+        validate_endpoint(self.endpoint)
+        if self.needs_review:
+            selection = dict(version=1, endpoint=self.endpoint, tags=list(self.records.values()))
+            return project.Project(self.endpoint, self.mode, self.auth, selection,
+                                   self.rules.copy(), self.saved_originals.copy())
+        tags = [t for t in self.rx.tags if t["identifier"] in self.chosen]
+        if len(tags) != len(self.chosen):
+            raise ValueError("선택한 태그를 다시 조회하세요.")
+        data = project.capture_project(self.endpoint, self.mode, self.auth, tags, self.overrides, self.rules)
+        data.originals = self.saved_originals | data.originals
+        return data
+
+    def save(self, path):
+        data = self.export_project()
+        project.write_project(path, data)
+        self.project_path = Path(path)
+        self.saved_originals = data.originals
+        self.baseline()
+
+    def report(self, groups, tags):
+        self.progress = f"경로 {groups:,}개 확인 · 태그 {tags:,}개 발견"
+
+    async def connect(self, endpoint, options, auth="Anonymous", timeout=32):
+        self.require_idle()
+        endpoint = validate_endpoint(endpoint)
+        if self.endpoint and self.endpoint != endpoint and (self.records or self.rules or self.project_path):
+            raise ValueError("프로젝트의 서버 주소가 다릅니다. 새 프로젝트를 열어 주세요.")
+        if auth == "Username / Password" and not options.get("username", "").strip():
+            raise ValueError("사용자 이름을 입력하세요.")
+        mode = options.get("mode", "None")
+        self.log.begin(endpoint, mode, auth)
+        self.rx.connect(endpoint, options)
+        self.endpoint, self.mode, self.auth = endpoint, mode, auth
+        try:
+            async with asyncio.timeout(timeout):
+                while True:
+                    self.rx.pull()
+                    if self.connected:
+                        break
+                    if self.rx.task.done():
+                        self.rx.task.result()
+                        raise ConnectionError("연결이 종료됐습니다.")
+                    await asyncio.sleep(.05)
+            await self.browse(ROOT_NODE, recursive=False)
+            if self.records:
+                return await self.review(self.records)
+        except BaseException as error:
+            detail = self.log.failure
+            await self.rx.disconnect()
+            if isinstance(error, TimeoutError):
+                raise ConnectionError(detail or "연결 시간이 초과됐습니다. 서버 주소와 진단 기록을 확인하세요.") from error
+            raise
+
+    async def disconnect(self):
+        if self.rx.worker and not self.needs_review:
+            data = self.export_project()
+            self.saved_originals = data.originals
+            self.records = {tag_files.address_key(r["namespace_uri"], r["node_id"]): r
+                            for r in data.selection["tags"]}
+            self.needs_review = bool(self.records)
+        self.pending = None
+        self.chosen.clear()
+        self.registered.clear()
+        self.overrides.clear()
+        await self.rx.disconnect()
+
+    async def shutdown(self):
+        if not self.closed:
+            self.closed = True
+            try:
+                await self.rx.disconnect()
+            finally:
+                await asyncio.to_thread(self.rx.close)
+
+    async def browse(self, node, recursive=True, force=False):
+        if not self.connected or self.active:
+            raise ValueError("서버에 연결하고 수신을 중지한 상태에서 조회하세요.")
+        self.progress = "서버 항목 조회 중"
+        self.rx.force_scan = force
+        return await self.rx.browse(node, recursive=recursive, progress=self.report, metadata=False)
+
+    async def review(self, records):
+        if not self.connected or self.active:
+            raise ValueError("연결 후 수신을 중지한 상태에서 목록을 대조하세요.")
+        failed, (keys, overrides, missing, changed) = await self.rx.verify(records, self.registered, self.report)
+        self.pending = (self.rx.client, keys, overrides)
+        return len(keys), missing, changed, failed
+
+    def approve(self):
+        if not self.connected or not self.pending or self.pending[0] is not self.rx.client:
+            raise ValueError("서버에 다시 연결했습니다. 목록을 다시 대조하세요.")
+        _, keys, overrides = self.pending
+        self.choose(keys, True)
+        self.overrides.update(overrides)
+        self.pending = None
+
+    def choose(self, keys, on):
+        if not self.connected or self.active:
+            raise ValueError("수신을 중지한 뒤 선택을 변경하세요.")
+        if not set(keys).issubset(self.tags):
+            raise ValueError("태그 목록을 다시 조회하세요.")
+        self.needs_review = False
+        if on:
+            self.chosen.update(keys)
+        else:
+            self.chosen.difference_update(keys)
+
+    async def add(self, uri, identifier, alias="", unit=""):
+        if self.active or not self.connected:
+            raise ValueError("연결 후 수신 대기 상태에서 등록하세요.")
+        key = await self.rx.add_node(identifier.strip(), uri.strip())
+        tag = self.tags[key]
+        override = tag_files.manual_unit(tag, unit.strip())
+        self.registered[key] = tag
+        if alias.strip() or override:
+            self.overrides[key] = dict(tag, metric=alias.strip() or tag["metric"], unit_override=override)
+        self.choose([key], True)
+        return key
+
+    def start(self):
+        if not self.connected or not self.chosen or self.active:
+            raise ValueError("서버에 연결하고 수신할 태그를 선택하세요.")
+        available = self.rx.catalog.keys | self.registered.keys()
+        if not self.chosen.issubset(available):
+            raise ValueError("선택한 태그가 서버에서 사라졌습니다. 목록을 다시 확인하세요.")
+        self.rx.select(self.chosen, self.overrides, self.rules)
+
+    def stop(self):
+        self.rx.select(set())
+
+    def apply(self, rules, record=True):
+        mapping.validate(self.endpoint, rules)
+        if self.rules == rules:
+            return
+        if record:
+            self.undo_stack = (self.undo_stack + [self.rules])[-50:]
+            self.redo_stack.clear()
+        self.rules = dict(rules)
+        self.rx.remap(self.rules)
+
+    def history(self, redo=False):
+        take, put = (self.redo_stack, self.undo_stack) if redo else (self.undo_stack, self.redo_stack)
+        if take:
+            put.append(self.rules)
+            self.apply(take.pop(), record=False)
+
+    def set_rule(self, key, rule):
+        updated = self.rules.copy()
+        if rule is None:
+            updated.pop(key, None)
+        else:
+            updated[key] = rule
+        self.apply(updated)
+
+    def export_rules(self, path):
+        if Path(path).exists():
+            mapping.load_rules(path, self.endpoint)
+        mapping.save_rules(path, self.endpoint, self.rules, originals=self.export_project().originals)
+
+    def check_import(self, rules):
+        frame = self.frame()
+        for key, rule in rules.items():
+            if key not in frame.snapshot.tags or not rule.matches(frame.snapshot.tags[key]):
+                raise ValueError(f"{key[2]}의 원본 정보가 바뀌었습니다. 다시 대조하세요.")
+        self.apply(self.rules | rules)
+
+    def diagnostics(self, path):
+        frame = self.rx.frame
+        if frame:
+            times = [t.process_ms for t in frame.timings.values()]
+            if times:
+                self.log.record(f"PC 수신 → 변환  {len(times)}개   중앙값 {median(times):.1f} ms   최대 {max(times):.1f} ms")
+        self.log.save(path)

@@ -5,9 +5,14 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hd_usda_translator.mapping import save_rules, read_rules
-from tag_files import selection_data, load_selection
-from receiver import address_key, validate_endpoint, SECURITY_MODES
+if __package__ == "hd_opcua_bridge.core":
+    from .mapping import save_rules, read_rules
+    from .tag_files import selection_data, load_selection
+    from .receiver import address_key, validate_endpoint, SECURITY_MODES
+else:
+    from hd_usda_translator.mapping import save_rules, read_rules
+    from tag_files import selection_data, load_selection
+    from receiver import address_key, validate_endpoint, SECURITY_MODES
 
 FORMAT = "opcua.data-bridge/1"
 
