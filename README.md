@@ -14,11 +14,11 @@ Windows 또는 Ubuntu에서 수신기를 실행해 서버에 접속하고 태그
 
 ### Windows 데스크톱 실행
 
-Windows x64에서 `OPCUA-Receiver.exe`를 내려받아 실행한다. [Windows 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/latest/download/OPCUA-Receiver.exe)
+Windows x64에서 `OPCUA-Receiver.exe`를 내려받아 실행한다. [Windows 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.4.0/OPCUA-Receiver.exe)
 
 ### Ubuntu 데스크톱 실행
 
-배포 파일을 내려받은 폴더에서 압축을 풀고 실행한다. [Ubuntu x86-64 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/latest/download/OPCUA-Receiver-Ubuntu-x86_64.tar.gz)
+배포 파일을 내려받은 폴더에서 압축을 풀고 실행한다. [Ubuntu x86-64 수신기 v0.3.2 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.3.2/OPCUA-Receiver-Ubuntu-x86_64.tar.gz)
 
 ```bash
 mkdir -p opcua-receiver-app
@@ -32,7 +32,7 @@ cd opcua-receiver-app
 ### 태그 수신과 저장
 
 1. **서버 연결** 탭에 Endpoint URL을 입력하고 **연결**을 누른다. 시험 서버는 `opc.tcp://218.52.73.150:4840`, 보안 정책은 `None`, 사용자 인증은 `Anonymous`다. 현장 서버에서는 담당자가 제공한 주소와 보안 설정을 사용한다.
-2. **서버 항목 → Objects → Telemetry**에서 `Stream/1/Pressure`와 `Stream/1/Temperature`를 체크한다. 주소를 아는 태그는 **태그 관리**에서 Namespace URI와 NodeId로 직접 등록한 뒤 **수신할 태그 목록**에 추가해도 된다.
+2. Equipment Code 서버에서는 **Objects → D07 → 하위 태그 조회**를 누르고 수신할 태그를 선택한다. Telemetry 서버에서는 **서버 항목 → Objects → Telemetry**에서 `Stream/1/Pressure`와 `Stream/1/Temperature`를 체크한다. 주소를 아는 태그는 **태그 관리**에서 Namespace URI와 NodeId로 직접 등록한 뒤 **수신할 태그 목록**에 추가해도 된다.
 3. **서버 연결** 탭에서 저장 형식과 결과 파일을 고르고 **수신·저장 시작**을 누른다. 출력 경로는 기존 폴더 안의 파일명까지 지정한다. 압력·온도의 값과 단위가 표에 뜨고 **마지막 저장 성공** 시각이 바뀌면 수신과 저장이 동작한 것이다.
 
 | 저장 형식 | 기본 저장 주기 | 저장 예 |
@@ -46,9 +46,11 @@ cd opcua-receiver-app
 
 ### Windows에서 변환 결과 확인
 
-수신기가 갱신하는 USDA를 **USDA-Translator.exe → USDA 열기**에서 연다. 시험 서버라면 **JSON 불러오기**에서 [시험 서버용 매핑](translator/test-server/test-server-mapping.json)을 선택한다. **변환 결과**에서 `Stream 1 Pressure`를 검색하면 해당 배관의 압력과 단위가 보인다.
+[Windows Translator 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.4.0/USDA-Translator.exe)
 
-수신한 USDA를 열고 **매핑 Excel 만들기**를 누르면 전체 태그의 서버 경로와 주소가 채워진다. Excel에 측정 대상·측정 항목과 누락된 원본 단위를 적고 **매핑 Excel 불러오기**를 누른다. 원본 코드와 측정 항목을 확인하고 반영할 행만 체크해 **매핑 적용**을 누른다. **변환 결과**에서 값과 단위를 확인할 수 있다. USDA는 수신기에서만 갱신한다. 같은 설정을 다시 쓰거나 Kit에서 사용하려면 **JSON 저장**을 누른다. **변환 결과 내보내기 (Excel)**은 현재 값을 대조할 때 쓴다. [Windows 매핑 가이드](translator/README.md) · [시험 서버용 편집 파일](translator/test-server/test-server-mapping.xlsx)
+**USDA-Translator.exe → USDA 열기**에서 수신기가 갱신하는 파일을 선택한다. Equipment Code 서버의 D07 태그는 [태그 정의서](translator/test-server/OPCUA_태그_정의서.xlsx)를 참고해 매핑한다. Telemetry 서버는 **JSON 불러오기**에서 [Telemetry 매핑](translator/test-server/test-server-mapping.json)을 선택한다.
+
+직접 매핑할 때 **매핑 Excel 만들기**를 누르면 전체 태그의 서버 경로와 주소가 채워진다. Excel에 측정 대상·측정 항목과 누락된 원본 단위를 적고 **매핑 Excel 불러오기**를 누른다. 원본 코드와 측정 항목을 확인하고 반영할 행만 체크해 **매핑 적용**을 누른다. **변환 결과**에서 값과 단위를 확인할 수 있다. USDA는 수신기에서만 갱신한다. 같은 설정을 다시 쓰거나 Kit에서 사용하려면 **JSON 저장**을 누른다. **변환 결과 내보내기 (Excel)**은 현재 값을 대조할 때 쓴다. [Windows 매핑 가이드](translator/README.md) · [Telemetry 서버용 편집 파일](translator/test-server/test-server-mapping.xlsx)
 
 <a id="asyncua-rebuild"></a>
 <a id="테스트와-빌드"></a>

@@ -2,7 +2,7 @@
 
 Windows와 Ubuntu의 조작 방법은 같다. 아래 화면은 Windows에서 Telemetry 시험 서버의 Stream 1 압력과 온도를 수신한 예다. [수신기 다운로드 및 실행](../README.md#데스크톱-수신기-실행)
 
-**Equipment Code 시험 서버**에서는 **Objects → D07**을 선택한 뒤 **하위 태그 조회**를 누른다. 태그 112개가 보이면 검색어를 지우고 **전체 선택**을 누른다. **USDA (.usda)**로 저장한 다음 [Translator에서 태그 정의서로 매핑](../translator/README.md#현장-태그-정의서로-매핑하기)한다. 이 서버는 단위를 보내지 않으므로 원본 단위는 정의서에서 확인한다.
+**Equipment Code 시험 서버**에서는 **Objects → D07**을 선택한 뒤 **하위 태그 조회**를 누른다. 태그 112개가 보이면 검색어를 지우고 **전체 선택**을 누른다. **USDA (.usda)**로 저장한 다음 [Translator에서 매핑 Excel을 만든다](../translator/README.md#usda에서-매핑-excel-만들기). 이 서버는 단위를 보내지 않으므로 원본 단위는 정의서에서 확인한다.
 
 ## 1. 서버에 연결하고 태그 고르기
 
@@ -104,7 +104,7 @@ USDA 내부의 시각은 UTC로 유지하고, 수신기와 Translator 화면에�
 
 수신할 태그 목록은 `receiver-tags.json`, 조회한 원본 목록은 `server-tags.xlsx`로 저장할 수 있다. 수신기에서 태그를 다시 고르거나 원본을 대조할 때 쓴다.
 
-[Windows Translator](../translator/README.md)에서 USDA를 연 뒤 **JSON 불러오기**로 매핑을 적용한다. Kit에서는 **Live USDA Translator → Open USDA... → Load JSON...** 순서로 같은 파일을 연다. 시험 서버에는 [시험 서버용 매핑](../translator/test-server/test-server-mapping.json)을 사용한다. [Translator에서 파일 열기](../exts/hd.usda.translator/docs/README.md#실행) · [USDA 데이터 형식](../exts/hd.opcua.receiver/docs/README.md#usda-데이터-형식)
+[Windows Translator](../translator/README.md)에서 USDA를 연 뒤 **JSON 불러오기**로 매핑을 적용한다. Kit에서는 **Live USDA Translator → Open USDA... → Load JSON...** 순서로 같은 파일을 연다. Telemetry 서버에는 [Telemetry 매핑](../translator/test-server/test-server-mapping.json)을 사용한다. [Translator에서 파일 열기](../exts/hd.usda.translator/docs/README.md#실행) · [USDA 데이터 형식](../exts/hd.opcua.receiver/docs/README.md#usda-데이터-형식)
 
 태그를 바꿀 때는 **수신 중지**를 누른 뒤 목록을 고친다. 표에는 마지막 값이 남고 서버 연결은 유지된다. 작업을 마치고 접속을 끊으려면 **연결 해제**를 누른다.
 
