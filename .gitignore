@@ -44,5 +44,6 @@
 !/translator/mapping.png
 !/translator/mapping-review.png
 !/translator/results.png
+!/bridge/
 __pycache__/
 *.pyc
