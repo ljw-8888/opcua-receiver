@@ -1,10 +1,7 @@
 """Publish one standalone OpenUSD layer containing the selected OPC UA samples."""
 
 import base64
-import hashlib
-import json
 import os
-import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +10,11 @@ from tempfile import TemporaryDirectory
 from asyncua import ua
 from asyncua.ua.ua_binary import variant_to_binary
 from pxr import Sdf
+
+if __package__:
+    from .tag_schema import VALUE_TYPE_NAMES, tag_name
+else:
+    from tag_schema import VALUE_TYPE_NAMES, tag_name
 
 FORMAT = "hd.opcua.receiver/telemetry/1"
 
@@ -28,18 +30,7 @@ def next_save(started, seconds, now):
 
 
 T = Sdf.ValueTypeNames
-VALUE_TYPES = {
-    "Boolean": T.Bool, "SByte": T.Int, "Byte": T.UChar, "Int16": T.Int, "UInt16": T.UInt,
-    "Int32": T.Int, "UInt32": T.UInt, "Int64": T.Int64, "UInt64": T.UInt64,
-    "Float": T.Float, "Double": T.Double, "String": T.String,
-}
-
-
-def tag_name(row):
-    identity = [row[k] for k in ("source", "namespace_uri", "identifier")]
-    key = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode()
-    label = re.sub(r"[^A-Za-z0-9]+", "_", row["identifier"].partition("=")[2]).strip("_")[:48]
-    return "T_" + label + "_" + hashlib.sha256(key).hexdigest()
+VALUE_TYPES = {kind: getattr(T, name) for kind, name in VALUE_TYPE_NAMES.items()}
 
 
 def attr(prim, name, dtype, value):

@@ -17,19 +17,19 @@ from PySide6.QtWidgets import (
     QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWhatsThis, QWidget,
 )
 
+ROOT = Path(__file__).resolve().parent
+if not getattr(sys, "frozen", False):
+    # Keep the desktop latest_excel ahead of the Kit package's relative imports.
+    sys.path[:0] = [str(ROOT), str(ROOT.parent / "exts" / "hd.opcua.receiver" / "hd_opcua_receiver")]
+
 from connection_diagnostics import ConnectionLog, error_code
-from latest_excel import hysys_definitions, save_latest
 from display_format import KST, korea_time, natural_key
-from saved_preview import SavedPreview
 from table_layout import TableLayout, PrecisionBox, TagItem
-from telemetry import (LEGACY_PREFIX, NAMESPACE, Receiver, SECURITY_MODES, address_key, interval,
-                       validate_endpoint)
-from latest_usda import UsdaOutput, next_save, received_count
+from receiver import LEGACY_PREFIX, NAMESPACE, SECURITY_MODES, address_key, interval, validate_endpoint
 from tag_catalog import ROOT_NODE, matches, path_label
 from tag_files import apply_override, browse_selection, check_selection, export_catalog, load_selection, manual_unit, save_selection
 
 
-ROOT = Path(__file__).resolve().parent
 DATA_DIR = (Path(os.environ["LOCALAPPDATA"]) / "OPC UA Receiver"
             if getattr(sys, "frozen", False) and sys.platform == "win32" else ROOT)
 if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
@@ -99,16 +99,16 @@ def configure_display(app):
     """)
 
 
-class Panel(QWidget):
-    def __init__(self):
+class TagPanel(QWidget):
+    """Connection and tag selection shared by the receiver and Data Bridge."""
+    start_hint = "수신할 태그 목록을 확인하고 ‘수신 시작’을 누르세요."
+    stopped_hint = "수신을 중지했습니다. 태그를 변경하거나 다시 시작할 수 있습니다."
+
+    def __init__(self, receiver_factory):
         super().__init__()
-        self._wake_writer = asyncio.Event()
         self.diagnostics = ConnectionLog(CONFIG.with_name("connection-last.txt"))
-        self.receiver = Receiver(on_session_lost=self._wake_writer.set, diagnostics=self.diagnostics)
-        self.definitions = hysys_definitions()
-        self.recording = None
+        self.receiver = receiver_factory(self.diagnostics)
         self.paused_samples = None
-        self.preview = SavedPreview(self)
         self.pending = set()
         self.closed = False
         self.fields = {}
@@ -308,56 +308,7 @@ class Panel(QWidget):
         line.insertWidget(line.indexOf(self.scope) + 1, self.precision)
         self.precision.currentIndexChanged.connect(self.sync_tree)
         self.configure_tags(False)
-        group = QGroupBox("수신값 저장")
-        receive.addWidget(group)
-        file_box = QVBoxLayout(group)
-        self.save_options = QWidget()
-        file_box.addWidget(self.save_options)
-        output = QGridLayout(self.save_options)
-        output.setContentsMargins(0, 0, 0, 0)
-        output.setColumnStretch(4, 1)
-        self.field(output, 0, 0, "format", "저장 형식", EXCEL, choices=[EXCEL, USDA])
-        self.fields["format"].setMaximumWidth(200)
-        self.field(output, 1, 0, "file", "결과 파일", span=4)
-        self.fields["file"].setPlaceholderText("저장 경로와 파일명.xlsx")
-        self.fields["usda_file"] = QLineEdit()
-        self.fields["usda_file"].setPlaceholderText("저장 경로와 파일명.usda")
-        output.addWidget(self.fields["usda_file"], 1, 1, 1, 4)
-        file_actions = QHBoxLayout()
-        output.addLayout(file_actions, 1, 5)
-        file_actions.addWidget(self.button("파일 선택", self.pick_file))
-        file_help = QToolButton()
-        file_help.setText("?")
-        file_help.setAccessibleName("결과 파일 도움말")
-        file_help.setToolTip("결과 파일 도움말")
-        file_help.setWhatsThis("Excel은 기존 통합문서의 결과 시트를 갱신합니다. Translator에서 매핑할 때는 USDA를 선택하세요. 새 파일이나 같은 서버의 수신 파일을 사용할 수 있습니다.")
-        file_help.clicked.connect(lambda: QWhatsThis.showText(
-            file_help.mapToGlobal(file_help.rect().bottomLeft()), file_help.whatsThis(), file_help))
-        file_actions.addWidget(file_help)
-        self.field(output, 0, 2, "seconds", "저장 주기 (초)", "5")
-        self.fields["seconds"].setMaximumWidth(100)
-        self.fields["usda_seconds"] = QLineEdit("1")
-        self.fields["usda_seconds"].setMaximumWidth(100)
-        output.addWidget(self.fields["usda_seconds"], 0, 3)
-        actions = QHBoxLayout()
-        file_box.addLayout(actions)
-        self.fold = QPushButton("저장 설정 접기")
-        self.fold.setCheckable(True)
-        self.fold.toggled.connect(self.fold_settings)
-        actions.addWidget(self.fold)
-        actions.addStretch()
-        self.preview_button = self.button("Excel 저장값 보기", self.preview.show)
-        actions.addWidget(self.preview_button)
-        actions.addWidget(self.button("수신·저장 시작", self.start, True))
-        actions.addWidget(self.button("파일 저장 중지", self.stop))
-        actions.addWidget(self.button("수신 중지", self.pause_receiving))
-        status = QHBoxLayout()
-        file_box.addLayout(status)
-        self.save_status = QLabel("저장 대기")
-        self.save_status.setWordWrap(True)
-        status.addWidget(self.save_status, 1)
-        self.last_save = QLabel("마지막 저장 성공 (KST)  —")
-        status.addWidget(self.last_save)
+        self.add_actions(receive)
         self.note = QLabel("서버에 연결한 뒤 수신할 태그를 선택하세요.")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
@@ -367,12 +318,10 @@ class Panel(QWidget):
                 if saved.get("format") == "USD (.usda)":
                     saved["format"] = USDA
                 for key in SAVED_FIELDS:
-                    if key in saved:
+                    if key in self.fields and key in saved:
                         self.set_field(key, saved[key])
             except (OSError, ValueError, KeyError) as exc:
                 self.note.setText(f"설정 읽기 오류: {exc}")
-        self.fields["format"].currentTextChanged.connect(self.update_format)
-        self.update_format()
         self.fields["mode"].currentTextChanged.connect(self.update_security)
         self.fields["auth"].currentTextChanged.connect(self.update_security)
         self.update_security()
@@ -381,6 +330,12 @@ class Panel(QWidget):
         self.registered_tree.itemSelectionChanged.connect(self.update_controls)
         self.tree.itemSelectionChanged.connect(self.update_controls)
         self.update_controls()
+
+    def add_actions(self, receive):
+        self.button("수신 중지", self.pause_receiving)
+
+    def registered_hint(self):
+        return "‘수신 시작’을 누르세요."
 
     def switch_tab(self, index):
         self.note.setVisible(index != 1)
@@ -394,17 +349,6 @@ class Panel(QWidget):
             self.columns.restore_sidebar()
         self.tree.show()
         self.sync_tree()
-
-    def fold_settings(self, folded):
-        self.save_options.setVisible(not folded)
-        self.fold.setText("저장 설정 펼치기" if folded else "저장 설정 접기")
-
-    def update_format(self):
-        excel = self.get("format") == EXCEL
-        self.file_key, self.period_key = ("file", "seconds") if excel else ("usda_file", "usda_seconds")
-        self.preview_button.setVisible(excel)
-        for key in ("file", "seconds", "usda_file", "usda_seconds"):
-            self.fields[key].setVisible(key in (self.file_key, self.period_key))
 
     def update_security(self):
         secure = self.get("mode") != "None"
@@ -468,7 +412,6 @@ class Panel(QWidget):
         connected = self.receiver.state == "Connected"
         session = bool(self.receiver.task and not self.receiver.task.done())
         receiving = session and bool(self.receiver.selected)
-        saving = self.recording is not None
         editable = connected and not receiving and not self.busy
         marked = bool(self.registered_tree.selectedItems())
         displayed = self.displayed_keys()
@@ -480,11 +423,6 @@ class Panel(QWidget):
         self.scope.setText(f"{scope} {len(displayed):,}개  |  수신 선택 {len(self.chosen):,}개" if connected else "")
         self.controls["select_visible"].setToolTip(f"현재 보이는 {len(displayed):,}개를 선택합니다. 다른 목록의 선택은 유지됩니다.")
         self.controls["deselect_visible"].setToolTip("현재 보이는 태그만 선택 해제합니다.")
-        self.controls["start"].setText("저장 재개" if receiving and not saving else
-                                       f"{len(self.chosen):,}개 수신·저장 시작" if self.chosen else "수신·저장 시작")
-        self.fold.setVisible(receiving or saving)
-        if not receiving and not saving:
-            self.fold.setChecked(False)
         self.groups.setEnabled(connected and not self.busy)
         self.chosen_view.setEnabled(connected and not self.busy)
         self.all_view.setEnabled(connected and not self.busy and bool(count))
@@ -500,18 +438,14 @@ class Panel(QWidget):
         for name, enabled in (
             ("connect", not session), ("disconnect", session),
             ("export_diagnostics", bool(self.diagnostics.events)),
-            ("start", connected and bool(self.chosen) and not saving and not self.busy),
-            ("pause_receiving", receiving or saving), ("stop", saving),
-            ("pick_file", not saving), ("select_visible", editable and bool(displayed - self.chosen)),
+            ("pause_receiving", receiving),
+            ("select_visible", editable and bool(displayed - self.chosen)),
             ("deselect_visible", editable and bool(displayed & self.chosen)),
             ("add", editable),
             ("use_registered", editable and marked), ("delete_registered", editable and marked),
             ("remove_from_list", editable and self.tabs.currentIndex() == 2 and bool(self.tree.selectedItems())),
         ):
             self.controls[name].setEnabled(enabled)
-        self.fields["format"].setEnabled(not saving)
-        self.fields[self.file_key].setReadOnly(saving)
-        self.fields[self.period_key].setReadOnly(saving)
         self.fields["endpoint"].setReadOnly(session)
         self.tabs.widget(1).setEnabled(not session)
 
@@ -608,7 +542,7 @@ class Panel(QWidget):
         self.visible_keys = self.chosen.copy()
         self.search.clear()
         self.sync_tree()
-        self.note.setText("수신할 태그 목록을 확인하고 수신·저장 시작을 누르세요.")
+        self.note.setText(self.start_hint)
 
     def invoke(self, fn):
         async def run():
@@ -922,9 +856,7 @@ class Panel(QWidget):
         self.populate_children(item, node)
         item.setExpanded(True)
         self.visible_keys = catalog.scope(node, recursive)
-        for tag in self.receiver.tags:
-            if tag["namespace_uri"] == NAMESPACE and tag["node_id"] in self.definitions:
-                tag["asset"] = self.definitions[tag["node_id"]]["asset"]
+        self.apply_tag_labels()
         warnings = []
         if catalog.cancelled:
             warnings.append("조회 중지 · 일부 결과")
@@ -940,6 +872,9 @@ class Panel(QWidget):
         self.note.setText(" · ".join(filter(None, [item.text(0), scope, f"태그 {len(self.visible_keys):,}개",
                                                    self.browse_status])))
         self.diagnostics.record(f"태그 조회  {self.receiver.browse_note}")
+
+    def apply_tag_labels(self):
+        """The standalone receiver can label tags for the HYSYS workbook."""
 
     async def load_group(self, item, node, recursive):
         def progress(visited, count):
@@ -1116,9 +1051,7 @@ class Panel(QWidget):
             self.visible_keys = self.chosen.copy()
         self.sync_tree()
         if added:
-            next_step = ("‘서버 연결’ 탭에서 수신·저장을 시작하세요." if self.get(self.file_key).strip() else
-                         "‘서버 연결’ 탭에서 결과 파일을 지정하고 수신·저장을 시작하세요.")
-            self.note.setText(f"수신할 태그 목록에 {added}개 추가했습니다. {next_step}")
+            self.note.setText(f"수신할 태그 목록에 {added}개 추가했습니다. {self.registered_hint()}")
         else:
             self.note.setText("수신할 태그 목록에 이미 있습니다.")
 
@@ -1133,6 +1066,151 @@ class Panel(QWidget):
         self.sync_tree()
         kept = len(keys & self.chosen)
         self.note.setText(f"직접 등록 {len(keys)}개 삭제" + (f" · 수신할 태그 목록에 {kept}개 유지" if kept else ""))
+
+    async def disconnect(self):
+        if self.browse_task:
+            self.browse_task.cancel()
+            await asyncio.gather(self.browse_task, return_exceptions=True)
+        active = self.receiver.task and not self.receiver.task.done()
+        await self.receiver.disconnect()
+        if active:
+            self.diagnostics.record(f"연결 해제  마지막 단계  {self.diagnostics.stage}")
+            self.diagnostics.checkpoint()
+        self.receiver.select([])
+        self.paused_samples = None
+        self.chosen.clear()
+        self.manual_selection.clear()
+        self.active_manual.clear()
+        self.reset_browser()
+        self.sync_tree()
+        self.connection_error.hide()
+        self.note.setText("연결 해제 · " + self.stop_warning if self.stop_warning else "서버에 연결한 뒤 수신할 태그를 선택하세요.")
+        self.update_controls()
+
+    async def pause_receiving(self):
+        self.active_manual.clear()
+        if self.receiver.selected:
+            self.paused_samples = self.receiver.samples.copy()
+            self.receiver.select([])
+        self.note.setText("수신 중지 · " + self.stop_warning if self.stop_warning else self.stopped_hint)
+        self.sync_tree()
+
+    def closeEvent(self, event):
+        self.closed = True
+        event.accept()
+
+
+class Panel(TagPanel):
+    """Standalone desktop receiver with periodic Excel and USDA output."""
+    # PySide also defines QObject.connect on subclasses.
+    connect = TagPanel.connect
+    start_hint = "수신할 태그 목록을 확인하고 수신·저장 시작을 누르세요."
+    stopped_hint = "수신과 저장을 중지했습니다. 태그를 변경하거나 다시 시작할 수 있습니다."
+
+    def __init__(self):
+        from latest_excel import hysys_definitions
+        from telemetry import Receiver
+
+        self.definitions = hysys_definitions()
+        self._wake_writer = asyncio.Event()
+        self.recording = None
+        super().__init__(lambda log: Receiver(on_session_lost=self._wake_writer.set, diagnostics=log))
+
+    def add_actions(self, receive):
+        from saved_preview import SavedPreview
+
+        self.preview = SavedPreview(self)
+        group = QGroupBox("수신값 저장")
+        receive.addWidget(group)
+        file_box = QVBoxLayout(group)
+        self.save_options = QWidget()
+        file_box.addWidget(self.save_options)
+        output = QGridLayout(self.save_options)
+        output.setContentsMargins(0, 0, 0, 0)
+        output.setColumnStretch(4, 1)
+        self.field(output, 0, 0, "format", "저장 형식", EXCEL, choices=[EXCEL, USDA])
+        self.fields["format"].setMaximumWidth(200)
+        self.field(output, 1, 0, "file", "결과 파일", span=4)
+        self.fields["file"].setPlaceholderText("저장 경로와 파일명.xlsx")
+        self.fields["usda_file"] = QLineEdit()
+        self.fields["usda_file"].setPlaceholderText("저장 경로와 파일명.usda")
+        output.addWidget(self.fields["usda_file"], 1, 1, 1, 4)
+        file_actions = QHBoxLayout()
+        output.addLayout(file_actions, 1, 5)
+        file_actions.addWidget(self.button("파일 선택", self.pick_file))
+        file_help = QToolButton()
+        file_help.setText("?")
+        file_help.setAccessibleName("결과 파일 도움말")
+        file_help.setToolTip("결과 파일 도움말")
+        file_help.setWhatsThis("Excel은 기존 통합문서의 결과 시트를 갱신합니다. Translator에서 매핑할 때는 USDA를 선택하세요. 새 파일이나 같은 서버의 수신 파일을 사용할 수 있습니다.")
+        file_help.clicked.connect(lambda: QWhatsThis.showText(
+            file_help.mapToGlobal(file_help.rect().bottomLeft()), file_help.whatsThis(), file_help))
+        file_actions.addWidget(file_help)
+        self.field(output, 0, 2, "seconds", "저장 주기 (초)", "5")
+        self.fields["seconds"].setMaximumWidth(100)
+        self.fields["usda_seconds"] = QLineEdit("1")
+        self.fields["usda_seconds"].setMaximumWidth(100)
+        output.addWidget(self.fields["usda_seconds"], 0, 3)
+        actions = QHBoxLayout()
+        file_box.addLayout(actions)
+        self.fold = QPushButton("저장 설정 접기")
+        self.fold.setCheckable(True)
+        self.fold.toggled.connect(self.fold_settings)
+        actions.addWidget(self.fold)
+        actions.addStretch()
+        self.preview_button = self.button("Excel 저장값 보기", self.preview.show)
+        actions.addWidget(self.preview_button)
+        actions.addWidget(self.button("수신·저장 시작", self.start, True))
+        actions.addWidget(self.button("파일 저장 중지", self.stop))
+        actions.addWidget(self.button("수신 중지", self.pause_receiving))
+        status = QHBoxLayout()
+        file_box.addLayout(status)
+        self.save_status = QLabel("저장 대기")
+        self.save_status.setWordWrap(True)
+        status.addWidget(self.save_status, 1)
+        self.last_save = QLabel("마지막 저장 성공 (KST)  —")
+        status.addWidget(self.last_save)
+        self.fields["format"].currentTextChanged.connect(self.update_format)
+        self.update_format()
+
+    def apply_tag_labels(self):
+        for tag in self.receiver.tags:
+            if tag["namespace_uri"] == NAMESPACE and tag["node_id"] in self.definitions:
+                tag["asset"] = self.definitions[tag["node_id"]]["asset"]
+
+    def registered_hint(self):
+        if self.get(self.file_key).strip():
+            return "‘서버 연결’ 탭에서 수신·저장을 시작하세요."
+        return "‘서버 연결’ 탭에서 결과 파일을 지정하고 수신·저장을 시작하세요."
+
+    def update_controls(self):
+        super().update_controls()
+        saving = self.recording is not None
+        receiving = self.controls["pause_receiving"].isEnabled()
+        self.controls["start"].setText("저장 재개" if receiving and not saving else
+                                       f"{len(self.chosen):,}개 수신·저장 시작" if self.chosen else "수신·저장 시작")
+        self.fold.setVisible(receiving or saving)
+        if not receiving and not saving:
+            self.fold.setChecked(False)
+        self.controls["start"].setEnabled(self.receiver.state == "Connected" and bool(self.chosen)
+                                          and not saving and not self.busy)
+        self.controls["pause_receiving"].setEnabled(receiving or saving)
+        self.controls["stop"].setEnabled(saving)
+        self.controls["pick_file"].setEnabled(not saving)
+        self.fields["format"].setEnabled(not saving)
+        self.fields[self.file_key].setReadOnly(saving)
+        self.fields[self.period_key].setReadOnly(saving)
+
+    def fold_settings(self, folded):
+        self.save_options.setVisible(not folded)
+        self.fold.setText("저장 설정 펼치기" if folded else "저장 설정 접기")
+
+    def update_format(self):
+        excel = self.get("format") == EXCEL
+        self.file_key, self.period_key = ("file", "seconds") if excel else ("usda_file", "usda_seconds")
+        self.preview_button.setVisible(excel)
+        for key in ("file", "seconds", "usda_file", "usda_seconds"):
+            self.fields[key].setVisible(key in (self.file_key, self.period_key))
 
     def pick_file(self):
         excel = self.get("format") == EXCEL
@@ -1174,6 +1252,9 @@ class Panel(QWidget):
         self.sync_tree()
 
     async def write_loop(self, path, seconds):
+        from latest_excel import save_latest
+        from latest_usda import UsdaOutput, next_save, received_count
+
         usda = UsdaOutput(path, period=seconds) if path.suffix.lower() == ".usda" else None
         try:
             with FileLock(str(path) + ".lock", timeout=0):
@@ -1246,40 +1327,13 @@ class Panel(QWidget):
             await asyncio.shield(self.recording)
 
     async def disconnect(self):
-        if self.browse_task:
-            self.browse_task.cancel()
-            await asyncio.gather(self.browse_task, return_exceptions=True)
         self._final_connection = "Disconnected"
         await self.stop()
-        active = self.receiver.task and not self.receiver.task.done()
-        await self.receiver.disconnect()
-        if active:
-            self.diagnostics.record(f"연결 해제  마지막 단계  {self.diagnostics.stage}")
-            self.diagnostics.checkpoint()
-        self.receiver.select([])
-        self.paused_samples = None
-        self.chosen.clear()
-        self.manual_selection.clear()
-        self.active_manual.clear()
-        self.reset_browser()
-        self.sync_tree()
-        self.connection_error.hide()
-        self.note.setText("연결 해제 · " + self.stop_warning if self.stop_warning else "서버에 연결한 뒤 수신할 태그를 선택하세요.")
-        self.update_controls()
+        await super().disconnect()
 
     async def pause_receiving(self):
         await self.stop()
-        self.active_manual.clear()
-        if self.receiver.selected:
-            self.paused_samples = self.receiver.samples.copy()
-            self.receiver.select([])
-        self.note.setText("수신 중지 · " + self.stop_warning if self.stop_warning else
-                          "수신과 저장을 중지했습니다. 태그를 변경하거나 다시 시작할 수 있습니다.")
-        self.sync_tree()
-
-    def closeEvent(self, event):
-        self.closed = True
-        event.accept()
+        await super().pause_receiving()
 
     async def run(self):
         refresh = 0

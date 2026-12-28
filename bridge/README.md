@@ -1,6 +1,6 @@
 # OPC UA Data Bridge
 
-Windows에서 OPC UA 서버에 연결해 태그를 선택하고, 수신한 값을 메모리에서 매핑합니다. 변환은 수신을 시작하면 자동으로 진행됩니다. USDA와 Excel 저장은 선택 사항입니다.
+Windows에서 OPC UA 태그를 구독하고 수신한 값을 메모리에서 변환합니다. 새 값이 들어오면 매핑 규칙을 적용해 최신 측정값을 갱신합니다. 수신 원본을 Excel이나 USDA에 주기적으로 저장하려면 [OPC UA 수신기](../opcua-test/receiver-guide.md)를 사용하세요.
 
 ## 수신과 매핑
 
@@ -14,10 +14,9 @@ Windows에서 OPC UA 서버에 연결해 태그를 선택하고, 수신한 값�
 |---|---|
 | 다른 PC에서 같은 설정으로 수신 | 프로젝트 저장 / 프로젝트 열기 |
 | 독립 Translator와 공유할 매핑 규칙 | 태그 매핑 → 매핑 JSON 내보내기 / 매핑 JSON 가져오기 |
-| 원본 태그 주기 저장 | 파일 저장 → USDA 또는 Excel → 파일 저장 시작 |
 | 변환된 값 한 회분 | 변환 결과 → 변환 결과 내보내기 (Excel) |
 
-**파일 저장 중지** 후에도 수신과 변환은 계속됩니다. **수신 중지**는 구독과 변환, 파일 저장을 함께 멈춥니다. 기존 USDA 파일의 검증은 [USDA Translator](../translator/README.md)를 사용합니다.
+**수신 중지**를 누르면 구독과 변환이 멈춥니다. 태그 선택과 매핑은 유지되며, **수신 시작**을 누르면 다시 구독합니다. 기존 USDA 파일은 [USDA Translator](../translator/README.md)에서 확인할 수 있습니다.
 
 **프로젝트 저장**은 별도 매핑 JSON을 덮어쓰지 않습니다. 파일명 옆에 **내보내기 전**이 남아 있으면 그 파일에는 아직 변경분이 반영되지 않았습니다. 매핑 JSON의 `original`에는 확인용 원본 태그명과 경로, 자료형, 서버 단위가 들어갑니다. 이전 파일에 이 항목이 없어도 불러올 수 있습니다.
 
@@ -48,8 +47,7 @@ Windows에서 OPC UA 서버에 연결해 태그를 선택하고, 수신한 값�
 
 ## 데이터 처리
 
-- **수신 시작**을 누르면 Bridge가 선택한 태그를 구독합니다. 서버가 변경 알림을 보내면 수신한 값을 바로 변환합니다. 파일 저장 주기는 수신 주기에 영향을 주지 않습니다.
-- [live_session.py](live_session.py)에서 통신과 변환을 전용 스레드로 처리합니다. 한 번에 도착한 알림 묶음과 매핑 변경을 반영한 뒤 전체 결과를 한 번에 교체합니다. 같은 값을 유지하는 태그는 계속 읽을 수 있습니다. 화면과 파일 저장은 각자 주기로 동작합니다.
+- [live_session.py](live_session.py)에서 통신과 변환을 전용 스레드로 처리합니다. 서버가 보낸 변경 알림과 매핑 변경을 반영한 뒤 전체 결과를 한 번에 교체합니다. 변경이 없는 태그는 직전 값을 유지합니다. 화면 갱신을 기다리지 않고 새 측정값을 읽을 수 있습니다.
 - [bridge_engine.py](bridge_engine.py)는 수신기가 원본을 저장할 때와 같은 단위·별칭 처리를 거쳐 메모리에서 `Snapshot`을 구성합니다. 경로와 별개로 서버 주소, Namespace URI, 식별자를 조합해 태그를 구분합니다.
 - [main.py](main.py)의 `LiveEditor`는 독립 Translator의 매핑 편집, 검증 코드를 사용합니다. 같은 프로세스에서 `bridge.get_latest_measurements()`를 호출하면 최근 한 회분의 `tuple[Measurement, ...]`을 받습니다. 예를 들어 화면을 1초마다 그린다면 그때 한 번 호출하면 됩니다. 값이 없으면 `m.status`를 확인합니다. 수신을 중지하면 빈 튜플을 반환합니다. 다른 프로세스에서 실행 중인 Kit가 Windows 앱의 메모리를 직접 읽을 수는 없습니다.
 - [project.py](project.py)는 수신기와 Translator가 사용하는 두 JSON 형식을 프로젝트 파일에 담습니다. 서버에 다시 연결하면 저장 당시의 주소와 경로를 확인합니다.
@@ -60,14 +58,17 @@ Windows에서 OPC UA 서버에 연결해 태그를 선택하고, 수신한 값�
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r opcua-test/requirements-receiver.txt pyinstaller==6.22.3
+.\.venv\Scripts\python.exe -m pip install -r bridge/requirements.txt pyinstaller==6.22.3
 .\.venv\Scripts\python.exe bridge/main.py
 .\.venv\Scripts\python.exe -m PyInstaller --workpath dist/bridge-build --distpath dist/bridge-app bridge/bridge.spec
 ```
 
 ## 결과 대조
 
+USDA와 결과를 대조하는 테스트에는 OpenUSD가 필요합니다. Bridge 실행과 빌드에는 설치할 필요가 없습니다.
+
 ```powershell
+.\.venv\Scripts\python.exe -m pip install usd-core==25.11
 .\.venv\Scripts\python.exe -m unittest discover -s bridge
 ```
 
@@ -79,4 +80,4 @@ Equipment Code 시험 서버를 사용할 때는 현장 양식의 시험 태그 
 .\.venv\Scripts\python.exe bridge/check_live.py $endpoint $definition $newResultDirectory
 ```
 
-D07 조회부터 Excel 매핑과 JSON 재적용, 두 변환 경로 비교, 파일 기록 중지, 수신 재시작, 프로젝트 복원까지 확인합니다. USDA 파일을 다시 읽는 코드는 비교 시험에서만 사용합니다.
+D07 태그를 조회해 Excel로 매핑하고 네 차례 갱신된 값과 단위를 대조합니다. 변환 결과 Excel 내보내기, JSON 재적용, 수신 재시작과 프로젝트 복원도 확인합니다. 이 과정에서 수신 원본 파일은 생성되지 않습니다.

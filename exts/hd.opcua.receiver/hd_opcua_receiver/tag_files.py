@@ -11,10 +11,10 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 if __package__:
-    from .latest_excel import literal
+    from .receiver import excel_value
     from .tag_catalog import address_key
 else:
-    from latest_excel import literal
+    from receiver import excel_value
     from tag_catalog import address_key
 
 
@@ -44,7 +44,10 @@ def export_catalog(path, endpoint, tags):
     def append(table, values):
         row = table.max_row + 1
         for col, value in enumerate(values, 1):
-            literal(table.cell(row, col), value)
+            cell = table.cell(row, col)
+            cell.value = excel_value(value)
+            if isinstance(cell.value, str):
+                cell.data_type = "s"  # Treat server labels as text, including leading "=".
 
     number = 0
     for tag in tags:

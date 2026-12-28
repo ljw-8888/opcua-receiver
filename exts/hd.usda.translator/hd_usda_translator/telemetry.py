@@ -4,8 +4,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pxr import Sdf
-
 FORMAT = "hd.opcua.receiver/telemetry/1"
 
 
@@ -87,6 +85,9 @@ class Snapshot:
 
 def read_snapshot(path):
     """Read one complete publication independently of any open scene or layer cache."""
+    # Live Bridge uses the same Sample and Snapshot without loading OpenUSD.
+    from pxr import Sdf
+
     layer = Sdf.Layer.OpenAsAnonymous(str(path))
     snapshot = parse_layer(layer)
     if snapshot.publishing:

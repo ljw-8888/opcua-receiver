@@ -11,34 +11,36 @@ from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import main as b
-from hd_usda_translator.telemetry import read_snapshot
-from hd_usda_translator.measurements import translate
-from receiver import address_key
-from tag_files import apply_override
 from openpyxl import load_workbook
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "kit-tools"))
 from check_field_workflow import open_file, save, click, capture, NAMES
 
 
-def compare(panel, path, cycles):
-    editor = panel.editor
-    writer = b.rx.UsdaOutput(path, period=1)
-    count = Counter()
-    for _ in range(cycles):
+def check_measurements(measurements, snapshot, expected):
+    assert len(measurements) == len(expected)
+    assert {m.identifier for m in measurements} == set(expected)
+    assert len({(m.target, m.quantity) for m in measurements}) == len(expected)
+    for m in measurements:
+        key = snapshot.source, m.namespace_uri, m.identifier
+        tag = snapshot.tags[key]
+        row = expected[m.identifier]
+        assert (m.target, m.quantity, m.status, m.quality) == (row[4], NAMES[row[5]], "Live", "Good")
+        assert m.unit == ("%" if row[6] == "fraction" else row[6])
+        assert m.value == tag.value * (100 if row[6] == "fraction" else 1)
+        assert m.received_at == tag.received_at
+
+
+def check_updates(panel, expected):
+    # Only compare data captured in the same publication, even while new values arrive.
+    previous = None
+    for _ in range(4):
+        wait(lambda: panel.receiver.frame and panel.receiver.frame.measurements != previous, 8)
         frame = panel.receiver.frame
-        memory = frame.measurements
-        rows = [row.copy() for row in frame.raw]
-        for row in rows:
-            apply_override(row, panel.active_manual.get(address_key(row["namespace_uri"], row["identifier"])))
-        writer.save(panel.receiver.url, "Connected", True, rows)
-        snapshot = read_snapshot(path)
-        file_rows = translate(snapshot, "Live", editor.rules)
-        assert memory == file_rows, [(a,b) for a,b in zip(memory,file_rows) if a != b][:2]
-        assert all(snapshot.tags[key].paths == sample.paths for key, sample in frame.snapshot.tags.items())
-        count.update(m.status for m in memory)
-        pump(1.05)
-    print("Equal", count)
+        check_measurements(frame.measurements, frame.snapshot, expected)
+        assert not hasattr(frame, "raw")
+        previous = frame.measurements
+    print("Live updates checked", len(expected) * 4)
 
 
 def pump(duration):
@@ -56,11 +58,16 @@ def wait(condition, seconds=25):
     while not condition():
         if time.monotonic() >= until:
             raise TimeoutError((panel.state.text(), panel.note.text(), panel.editor.live.text(),
-                                panel.save_status.text(), panel.nav.currentIndex()))
+                                panel.nav.currentIndex()))
         pump(.05)
 
 
 def exercise(p, endpoint, book, out):
+    assert [p.nav.tabText(i) for i in range(p.nav.count())] == ["서버 연결", "수신 태그", "태그 매핑", "변환 결과"]
+    assert not {"format", "file", "usda_file", "seconds", "usda_seconds"}.intersection(p.fields)
+    assert not {"start", "stop", "pick_file"}.intersection(p.controls)
+    assert not hasattr(p, "recording") and not hasattr(p, "preview")
+    assert not hasattr(p.editor, "watcher") and not hasattr(p.editor, "open_usda")
     with closing(load_workbook(book, read_only=True)) as wb:
         expected = {row[2]: row for row in list(wb["태그 정의"].values)[1:]}
     n = len(expected)
@@ -143,12 +150,7 @@ def exercise(p, endpoint, book, out):
     pump(.2)
     measurements = p.get_latest_measurements()
     print("Mapped", e.summary.text(), Counter(m.status for m in measurements))
-    assert len(measurements) == n and len({(m.target,m.quantity) for m in measurements}) == n
-    for key, m in e.rows.items():
-        row = expected[key[2]]
-        assert (m.target,m.quantity,m.status,m.quality) == (row[4],NAMES[row[5]],"Live","Good")
-        assert m.unit == ("%" if row[6]=="fraction" else row[6])
-        assert m.value == e.snapshot.tags[key].value * (100 if row[6]=="fraction" else 1)
+    check_measurements(tuple(e.rows.values()), e.snapshot, expected)
     assert not list(out.glob("*.usda"))
     pump(1.15)
     assert "PC 수신" in e.timing.text() and "변환" in e.timing.text()
@@ -171,6 +173,12 @@ def exercise(p, endpoint, book, out):
     print("No GUI event processing, conversion live")
     pump(.2)
     save(e, e.export_all, out/"values.xlsx")
+    with closing(load_workbook(out/"values.xlsx", read_only=True)) as wb:
+        rows = list(wb["변환 결과"].values)[1:]
+        assert len(rows) == n and {r[11] for r in rows} == set(expected)
+        assert all(r[5:7] == ("Live", "Good") for r in rows)
+        assert all((r[0], r[1]) == (expected[r[11]][4], NAMES[expected[r[11]][5]]) for r in rows)
+    print("Results Excel PASS", n)
     with patch.object(e, "save_path", return_value=out/"mapping.json"):
         e.save_current()
     assert (out/"mapping.json").exists()
@@ -205,36 +213,12 @@ def exercise(p, endpoint, book, out):
     wait(lambda: p.receiver.frame and not e.dirty)
     assert "변경됨" in e.map_name.text()
     print("Separate project and mapping baselines PASS")
-    compare(p, out/"compare.usda", 4)
+    check_updates(p, expected)
     assert p.get_latest_measurements() != measurements
-    p.nav.setCurrentIndex(p.SAVE)
-    p.set_field("format", b.rx.USDA)
-    raw = out/"output.usda"
-    p.set_field("usda_file", str(raw))
-    click(p.controls["start"])
-    wait(raw.exists)
-    capture(p, out/"save.png")
-    assert len(read_snapshot(raw).tags) == n
-    stamp = raw.stat().st_mtime_ns
-    wait(lambda: raw.stat().st_mtime_ns != stamp)
-    click(p.controls["stop"])
-    wait(lambda: not p.recording)
-    assert not read_snapshot(raw).publishing
-    before = p.get_latest_measurements()
-    wait(lambda: before != p.get_latest_measurements())
-    assert all(m.status == "Live" for m in p.get_latest_measurements())
-    print("File stopped, conversion live")
-    xlsx = out / "raw.xlsx"
-    p.set_field("format", b.rx.EXCEL)
-    p.set_field("seconds", "1")
-    p.set_field("file", str(xlsx))
-    click(p.controls["start"])
-    wait(xlsx.exists, 8)
-    stamp = xlsx.stat().st_mtime_ns
-    wait(lambda: xlsx.stat().st_mtime_ns != stamp, 8)
-    click(p.controls["stop"])
-    wait(lambda: not p.recording)
-    print("Excel periodic save PASS")
+    assert not list(out.rglob("*.usda"))
+    assert {f.name for f in out.rglob("*.xlsx")} == {"blank.xlsx", "filled.xlsx", "values.xlsx"}
+    assert not {"pxr", "latest_usda", "latest_excel", "saved_preview"}.intersection(sys.modules)
+    print("Memory-only reception PASS")
     click(p.controls["pause_receiving"])
     wait(lambda: not p.get_latest_measurements())
     wait(lambda: view.info is None)

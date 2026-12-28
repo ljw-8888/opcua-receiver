@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 from asyncua import Server, ua
 from openpyxl import load_workbook
-from pxr import Sdf
 from PySide6.QtWidgets import QApplication
 
 import receiver_gui as gui
@@ -43,6 +42,8 @@ async def server(endpoint, unit, value):
 
 
 def sample(path):
+    from pxr import Sdf
+
     if not path.is_file():
         return {}
     layer = Sdf.Layer.OpenAsAnonymous(str(path))

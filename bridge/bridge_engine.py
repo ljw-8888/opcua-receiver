@@ -12,7 +12,7 @@ if not getattr(sys, "frozen", False):
         "exts/hd.opcua.receiver/hd_opcua_receiver")]
 
 from hd_usda_translator.telemetry import Snapshot, Sample, _paths
-from latest_usda import tag_name, VALUE_TYPES
+from tag_schema import tag_name, VALUE_TYPE_NAMES
 from receiver import address_key
 from tag_files import apply_override
 
@@ -26,7 +26,7 @@ def prim_path(source, uri, node):
 
 
 def capture(receiver, overrides):
-    """Copy the same values and display overrides as the optional file writer."""
+    """Apply display overrides to a transient snapshot of the selected tags."""
     rows = receiver.snapshot(for_excel=True)
     for row in rows:
         apply_override(row, overrides.get(address_key(row["namespace_uri"], row["identifier"])))
@@ -39,7 +39,7 @@ def _value(row):
     array = isinstance(value, (list, tuple))
     if value is None:
         return None, ""
-    if (kind in VALUE_TYPES and len(row.get("dimensions") or ()) <= 1
+    if (kind in VALUE_TYPE_NAMES and len(row.get("dimensions") or ()) <= 1
             and not (array and any(isinstance(v, (list, tuple)) for v in value))):
         def scalar(number):
             return c_float(number).value if kind == "Float" else number

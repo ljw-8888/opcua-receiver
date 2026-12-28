@@ -163,12 +163,13 @@ def preview(snapshot, status, rules):
 
 
 class Translator(QWidget):
-    def __init__(self):
+    def __init__(self, *, file_input=True):
         super().__init__()
         self.setWindowTitle("USDA Translator")
         self.setObjectName("window")
         self.resize(1320, 790)
-        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.file_input = file_input
+        self.pool = ThreadPoolExecutor(max_workers=1) if file_input else None
         self.file = self.future = self.snapshot = None
         self.status = ""
         self.rules = {}
@@ -192,7 +193,8 @@ class Translator(QWidget):
         layout.setSpacing(7)
         top = QHBoxLayout()
         layout.addLayout(top)
-        top.addWidget(label("USDA 태그 변환", "title"))
+        if file_input:
+            top.addWidget(label("USDA 태그 변환", "title"))
         top.addStretch()
         self.live = label("파일 대기", "section")
         self.health = label("", "muted")
@@ -205,19 +207,20 @@ class Translator(QWidget):
         layout.addLayout(files)
         files.setColumnStretch(1, 1)
         files.setHorizontalSpacing(9)
-        files.addWidget(label("수신 파일"), 0, 0)
-        self.path = entry("수신기가 저장한 USDA 파일")
-        self.path.setReadOnly(True)
-        self.path.setToolTip("수신기가 저장하는 USDA를 읽습니다. 매핑을 바꿔도 원본 파일은 그대로 유지됩니다.")
-        files.addWidget(self.path, 0, 1)
-        self.open_usda = button("USDA 열기", self.pick_usda, True)
-        self.pause_button = button("화면 일시정지", self.toggle_pause)
-        self.pause_button.setToolTip("수신기와 파일 저장은 계속됩니다. 멈춘 값으로 매핑을 편집할 수 있습니다.")
-        self.close_file = button("닫기", self.close_usda)
-        self.close_file.setToolTip("현재 USDA와 매핑 설정을 닫습니다.")
-        files.addWidget(self.open_usda, 0, 2)
-        files.addWidget(self.pause_button, 0, 3)
-        files.addWidget(self.close_file, 0, 4)
+        if file_input:
+            files.addWidget(label("수신 파일"), 0, 0)
+            self.path = entry("수신기가 저장한 USDA 파일")
+            self.path.setReadOnly(True)
+            self.path.setToolTip("수신기가 저장하는 USDA를 읽습니다. 매핑을 바꿔도 원본 파일은 그대로 유지됩니다.")
+            files.addWidget(self.path, 0, 1)
+            self.open_usda = button("USDA 열기", self.pick_usda, True)
+            self.pause_button = button("화면 일시정지", self.toggle_pause)
+            self.pause_button.setToolTip("수신기와 파일 저장은 계속됩니다. 멈춘 값으로 매핑을 편집할 수 있습니다.")
+            self.close_file = button("닫기", self.close_usda)
+            self.close_file.setToolTip("현재 USDA와 매핑 설정을 닫습니다.")
+            files.addWidget(self.open_usda, 0, 2)
+            files.addWidget(self.pause_button, 0, 3)
+            files.addWidget(self.close_file, 0, 4)
         files.addWidget(label("매핑 설정"), 1, 0)
         self.map_name = entry("Windows와 Kit에서 사용할 JSON 파일")
         self.map_name.setReadOnly(True)
@@ -414,16 +417,17 @@ class Translator(QWidget):
         self.tabs.currentChanged.connect(self.set_mode)
         self.set_mode(0)
         self.controls()
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.poll)
-        self.timer.setInterval(1000)
         self.resuming = False
-        self.watcher = QFileSystemWatcher(self)
-        self.changed = QTimer(self)
-        self.changed.setSingleShot(True)
-        self.changed.timeout.connect(self.poll)
-        self.watcher.directoryChanged.connect(self.schedule_read)
-        self.watcher.fileChanged.connect(self.schedule_read)
+        if file_input:
+            self.timer = QTimer(self)
+            self.timer.timeout.connect(self.poll)
+            self.timer.setInterval(1000)
+            self.watcher = QFileSystemWatcher(self)
+            self.changed = QTimer(self)
+            self.changed.setSingleShot(True)
+            self.changed.timeout.connect(self.poll)
+            self.watcher.directoryChanged.connect(self.schedule_read)
+            self.watcher.fileChanged.connect(self.schedule_read)
 
     def schedule_read(self, *_):
         if self.file and not self.paused and not self.changed.isActive():
@@ -451,9 +455,10 @@ class Translator(QWidget):
                        *self.alerts.values()):
             widget.setEnabled(ready and not self.form_dirty)
         self.table.setEnabled(ready)
-        self.close_file.setEnabled(bool(self.file))
-        self.pause_button.setEnabled(bool(self.file and (self.snapshot or self.paused)))
-        self.pause_button.setText("화면 갱신 재개" if self.paused else "화면 일시정지")
+        if self.file_input:
+            self.close_file.setEnabled(bool(self.file))
+            self.pause_button.setEnabled(bool(self.file and (self.snapshot or self.paused)))
+            self.pause_button.setText("화면 갱신 재개" if self.paused else "화면 일시정지")
         self.undo_button.setEnabled(bool(ready and not self.form_dirty and self.undo_stack))
         self.redo_button.setEnabled(bool(ready and not self.form_dirty and self.redo_stack))
         backup = bool(not self.snapshot and self.source and self.rules)
@@ -564,6 +569,8 @@ class Translator(QWidget):
         self.controls()
 
     def unwatch(self):
+        if not self.file_input:
+            return
         self.timer.stop()
         self.changed.stop()
         self.future = None
@@ -610,8 +617,9 @@ class Translator(QWidget):
             self.table.clear()
             self.items.clear()
             self.tree_keys.clear()
-        self.path.clear()
-        self.path.setToolTip("")
+        if self.file_input:
+            self.path.clear()
+            self.path.setToolTip("")
         self.search.clear()
         self.tabs.setCurrentIndex(0)
         self.tab_filters = ["전체 상태", "매핑 완료"]
@@ -1335,7 +1343,8 @@ class Translator(QWidget):
         if self.discard():
             self.unwatch()
             self.file = None
-            self.pool.shutdown(wait=True, cancel_futures=True)
+            if self.pool:
+                self.pool.shutdown(wait=True, cancel_futures=True)
             event.accept()
         else:
             event.ignore()

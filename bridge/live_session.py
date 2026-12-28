@@ -7,12 +7,12 @@ import logging
 import time
 from threading import Thread
 
-from bridge_engine import memory_snapshot
+from bridge_engine import capture, memory_snapshot
 from clock_sync import ServerClock, Timing, publish_time
 from subscription_info import SubscriptionCapture
 from hd_usda_translator.measurements import translate
-from receiver import Receiver, address_key, validate_endpoint, validate_security, utc_now
-from tag_files import apply_override, browse_selection, check_selection
+from receiver import Receiver, address_key, validate_endpoint, validate_security
+from tag_files import browse_selection, check_selection
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,6 @@ class Frame:
     snapshot: object
     measurements: tuple
     samples: dict
-    raw: list
     converted: dict
     error: str = ""
     timings: dict = field(default_factory=dict)
@@ -48,9 +47,8 @@ class LiveReceiver(Receiver):
     """Own the UA client, its mutable browse graph and the conversion inputs."""
     queue_size = 1
 
-    def __init__(self, diagnostics, lost):
+    def __init__(self, diagnostics):
         super().__init__(on_session_lost=self.lost, diagnostics=diagnostics)
-        self.notify_lost = lost
         self.view = self.frame = self.token = None
         self.selection = None
         self.overrides = {}
@@ -78,7 +76,6 @@ class LiveReceiver(Receiver):
         self.frame = None
         self.ready_selection = None
         self.publish()
-        self.notify_lost()
 
     async def _subscribe(self, client, subscription):
         self.subscription_info = None
@@ -167,15 +164,8 @@ class LiveReceiver(Receiver):
         if (not self.selected or self.preparing
                 or (self.state == "Connected" and self.ready_selection is not self.selection)):
             return
-        raw = []
         try:
-            raw = self.snapshot(for_excel=True)
-            rows = []
-            for original in raw:
-                row = original.copy()
-                apply_override(row, self.overrides.get(address_key(row["namespace_uri"], row["identifier"])))
-                rows.append(row)
-            snapshot = memory_snapshot(self.url, self.state, rows)
+            snapshot = memory_snapshot(self.url, self.state, capture(self, self.overrides))
             status = "Live" if self.state == "Connected" else self.state
             measurements = translate(snapshot, status, self.rules)
             stamp = datetime.now(timezone.utc)
@@ -200,10 +190,10 @@ class LiveReceiver(Receiver):
                 else:
                     converted[key] = stamp
             self.frame = Frame(self.selection, self.rules, snapshot, measurements,
-                               self.samples.copy(), raw, converted, timings=timings)
+                               self.samples.copy(), converted, timings=timings)
         except Exception as exc:
             logging.exception("Bridge conversion failed")
-            self.frame = Frame(self.selection, self.rules, None, (), self.samples.copy(), raw, {},
+            self.frame = Frame(self.selection, self.rules, None, (), self.samples.copy(), {},
                                str(exc) or type(exc).__name__)
 
     async def verify(self, records, registered, progress):
@@ -214,10 +204,9 @@ class LiveReceiver(Receiver):
 
 class BridgeReceiver:
     """GUI adapter. Only immutable publications and copies of the catalog reach Qt."""
-    def __init__(self, ui, diagnostics, wake):
+    def __init__(self, ui, diagnostics):
         self.ui = ui
         self.diagnostics = diagnostics
-        self.wake = wake
         self.loop = asyncio.new_event_loop()
         self.thread = Thread(target=self._serve, name="OPC UA", daemon=True)
         self.thread.start()
@@ -282,7 +271,7 @@ class BridgeReceiver:
             raise ValueError("먼저 연결을 해제하세요.")
         self.url = validate_endpoint(url)
         security = validate_security(options)
-        worker = self.worker = LiveReceiver(self.diagnostics, lambda: self.ui.call_soon_threadsafe(self.wake))
+        worker = self.worker = LiveReceiver(self.diagnostics)
         worker.state = "Connecting"
         self.tags, self.samples, self.selected = [], {}, set()
         self.selection = self.client = self.catalog = self._view = None
@@ -347,14 +336,6 @@ class BridgeReceiver:
             self.samples = frame.samples
         elif self.state != "Connected":
             self.samples = {}
-
-    def snapshot(self, *, for_excel=False):
-        worker = self.worker
-        frame = worker.frame if worker else None
-        if not frame or frame.selection is not self.selection:
-            return []
-        stamp = utc_now()
-        return [dict(row, saved_at=stamp) for row in frame.raw]
 
     async def _request(self, method, *args, progress=None, **kwargs):
         worker, token = self.worker, self.client

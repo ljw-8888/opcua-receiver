@@ -20,7 +20,7 @@ def source(i):
 
 class LiveTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        r = self.r = LiveReceiver(None, lambda: None)
+        r = self.r = LiveReceiver(None)
         r.state, r.url = "Connected", "opc.tcp://example.invalid:4840"
         r.tags = [source(i) for i in range(500)]
         r.configure(object(), {t["identifier"] for t in r.tags}, {}, {})

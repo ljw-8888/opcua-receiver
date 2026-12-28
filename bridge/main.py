@@ -55,15 +55,9 @@ class LiveEditor(tr.Translator):
         self.frame = None
         self.shown = {}
         self.originals = {}
-        super().__init__()
+        super().__init__(file_input=False)
         self.setStyleSheet(tr.STYLE)
         self.layout().setContentsMargins(0, 0, 0, 0)
-        top, files = (self.layout().itemAt(i).layout() for i in (0, 1))
-        top.itemAt(0).widget().hide()
-        for i in range(files.columnCount()):
-            item = files.itemAtPosition(0, i)
-            if item:
-                item.widget().hide()
         self.tabs.hide()
         self.health.setToolTip("전체 수신 태그 중 정상 품질로 값을 받은 태그 수")
         self.template_button.setToolTip("수신 태그와 현재 매핑을 Excel 양식에 채웁니다.")
@@ -176,11 +170,11 @@ def transfer(source, target, rows):
             target.addWidget(widget, row, col, height, width)
 
 
-class Bridge(rx.Panel):
-    SERVER, TAGS, MAPPING, RESULTS, SAVE = range(5)
+class Bridge(rx.TagPanel):
+    SERVER, TAGS, MAPPING, RESULTS = range(4)
 
     def __init__(self, loop):
-        super().__init__()
+        super().__init__(lambda log: BridgeReceiver(loop, log))
         self.loop = loop
         self.conversion_error = ""
         self.setWindowTitle("OPC UA Data Bridge")
@@ -189,7 +183,6 @@ class Bridge(rx.Panel):
         self.restore_pending = False
         self.next_draw = self.next_status = 0
         self.connection_seen = None
-        self.receiver = BridgeReceiver(loop, self.diagnostics, self._wake_writer.set)
         self.editor = LiveEditor(self.receiver)
         layout = self.layout()
         layout.setSpacing(10)
@@ -204,7 +197,7 @@ class Bridge(rx.Panel):
         self.nav.setObjectName("nav")
         self.nav.setExpanding(False)
         self.nav.setDrawBase(False)
-        for title in ("서버 연결", "수신 태그", "태그 매핑", "변환 결과", "파일 저장"):
+        for title in ("서버 연결", "수신 태그", "태그 매핑", "변환 결과"):
             self.nav.addTab(title)
         menu = QHBoxLayout()
         menu.addWidget(self.nav)
@@ -266,17 +259,6 @@ class Bridge(rx.Panel):
         self.tabs.setObjectName("browser")
         tags.addWidget(self.tabs, 1)
         self.pages.addWidget(self.editor)
-        self.save_page = QWidget()
-        self.pages.addWidget(self.save_page)
-        files = QVBoxLayout(self.save_page)
-        files.setContentsMargins(0, 0, 0, 0)
-        group = self.save_options.parentWidget()
-        group.setTitle("수신 원본 저장")
-        files.addWidget(group)
-        self.fold.hide()
-        self.preview_button.hide()
-        files.addWidget(tr.label("파일 저장을 중지해도 수신과 변환은 계속됩니다. 변환한 값은 ‘변환 결과’에서 Excel로 내보낼 수 있습니다.", "caption"))
-        files.addStretch()
         self.tabs.widget(0).layout().setRowStretch(2, 1)
         self.nav.currentChanged.connect(self.go)
         self.fields["endpoint"].textEdited.connect(self.drop_pending)
@@ -288,10 +270,6 @@ class Bridge(rx.Panel):
     def update_security(self):
         super().update_security()
         self.security_help.setText(self.security_help.text().splitlines()[0])
-
-    def update_format(self):
-        super().update_format()
-        self.preview_button.hide()
 
     def show_manual(self, checked):
         self.tabs.setCurrentIndex(2 if checked else 0)
@@ -307,14 +285,14 @@ class Bridge(rx.Panel):
             self.subscription.refresh(self.receiver.subscription_info)
         else:
             self.subscription.toggle.setChecked(False)
-        self.pages.setCurrentIndex((0, 1, 2, 2, 3)[index])
+        self.pages.setCurrentIndex(self.MAPPING if mapping else index)
         self.note.setVisible(not mapping)
         if mapping:
             self.editor.tabs.setCurrentIndex(index - self.MAPPING)
 
     def update_controls(self):
         super().update_controls()
-        if not hasattr(self, "save_page"):
+        if not hasattr(self, "nav"):
             return
         active = bool(self.receiver.selected)
         connected = self.receiver.state == "Connected"
@@ -326,18 +304,12 @@ class Bridge(rx.Panel):
         self.save_project.setEnabled(connected and bool(self.chosen) and not self.busy and not self.editor.form_dirty)
         self.run_button.setEnabled(connected and bool(self.chosen) and not active and not self.busy)
         self.run_button.setText(f"{len(self.chosen):,}개 수신 시작" if self.chosen and not active else "수신 시작")
-        self.controls["start"].setEnabled(active and connected and not self.recording and bool(self.receiver.frame))
         self.reload_branch.setEnabled(connected and not self.busy and self.groups.currentItem() is not None)
-        self.controls["start"].setText("파일 저장 시작")
-        self.fold.hide()
-        self.preview_button.hide()
         self.nav.setTabEnabled(self.TAGS, not idle)
         for tab in (self.MAPPING, self.RESULTS):
             self.nav.setTabEnabled(tab, self.editor.snapshot is not None)
         self.controls["pause_receiving"].setEnabled(active and not self.editor.form_dirty)
         self.endpoint_label.setText(self.receiver.url or "")
-        if "수신·저장" in self.note.text() and not active:
-            self.note.setText("수신할 태그를 확인한 뒤 ‘수신 시작’을 누르세요.")
 
     def invoke(self, fn):
         async def work():
@@ -390,12 +362,6 @@ class Bridge(rx.Panel):
             self.note.setText("‘태그 매핑’에서 매핑 Excel을 만들거나 저장한 JSON을 불러오세요.")
         self.next_status = self.next_draw = 0
         self.sync_tree()
-
-    def start(self):
-        if not self.receiver.selected or self.receiver.selected != self.chosen:
-            raise ValueError("수신 태그를 확인하고 수신을 먼저 시작하세요.")
-        super().start()
-        self.note.setText("수신 원본을 저장합니다.")
 
     async def pause_receiving(self):
         await super().pause_receiving()
@@ -493,10 +459,7 @@ class Bridge(rx.Panel):
                 detail = f"수신 중 {receiver.subscription_count:,}개" if receiver.subscription_count else "구독 대기"
             else:
                 detail = "수신 중지" if self.paused_samples is not None else "수신 대기"
-            recording = "   ·   원본 저장 중" if self.recording else ""
-            if self.save_status.text().startswith(("저장 실패", "파일 저장 중지:", "다른 수신기")):
-                recording = "   ·   저장 오류"
-            self.state.setText("변환 오류" if self.conversion_error else f"{label}   ·   {detail}" + recording)
+            self.state.setText("변환 오류" if self.conversion_error else f"{label}   ·   {detail}")
         if frame and (changed or transition):
             self.next_draw = now + .12
             try:
@@ -518,8 +481,6 @@ class Bridge(rx.Panel):
         self.project = None
         self.restore_pending = False
         self.project_info.clear()
-        self.set_field("file", "")
-        self.set_field("usda_file", "")
 
     def choose_project(self):
         path, _ = QFileDialog.getOpenFileName(self, "프로젝트 열기", "", "프로젝트 (*.json)")
@@ -598,8 +559,6 @@ class Bridge(rx.Panel):
             await self.disconnect()
         finally:
             self.receiver.close()
-        await self.preview.shutdown()
-        self.editor.pool.shutdown(wait=True, cancel_futures=True)
 
 
 def run():
