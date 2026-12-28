@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import sys
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,7 +24,9 @@ OLD_HEADERS = ("서버 경로", "원본 태그", "수신 단위", "대상", "측
 V1_HEADERS = ("서버 경로 (원본)", "원본 태그", "수신 단위", "측정 대상 (입력)", "측정 항목 (입력)",
            "출력 단위 (입력)", "설명 (선택)", *OLD_HEADERS[7:])
 DIVIDER = Side(style="medium", color="157258")
-HEADERS = (*V1_HEADERS[:2], "원본 단위", *V1_HEADERS[3:])
+V2_HEADERS = (*V1_HEADERS[:2], "원본 단위", *V1_HEADERS[3:])
+HEADERS = ("서버 경로", "태그 코드", "원본 단위", "측정 대상", "측정 항목", "출력 단위 (선택)",
+           "설명 (선택)", *OLD_HEADERS[7:])
 RESULT = ("측정 대상", "측정 항목", "값", "단위", "설명", "상태", "품질", "서버 경로", "원본 태그",
           "원본값", "원본 단위", "NodeId", "Namespace URI", "Endpoint", "수신 시각 (KST)")
 
@@ -37,14 +40,18 @@ def create_sheet(title, headers, widths, editing=False):
     sheet.row_dimensions[1].height = 27
     for i, (header, width) in enumerate(zip(headers, widths), 1):
         cell = sheet.cell(1, i, header)
-        cell.fill = PatternFill("solid", fgColor="157258" if editing and 4 <= i <= 7 else "293F45")
-        cell.font = Font(bold=True, color="FFFFFF")
+        header_color = "293F45"
+        if editing and 3 <= i <= 7:
+            header_color = "11614E" if i <= 5 else "467565"
+        cell.fill = PatternFill("solid", fgColor=header_color)
+        cell.font = Font(name="Malgun Gothic", size=10, bold=True, color="FFFFFF")
         cell.alignment = Alignment(vertical="center", indent=1)
         sheet.column_dimensions[get_column_letter(i)].width = width
     return book, sheet
 
 
 def append(sheet, i, values, editing=False, unit_input=False):
+    lines = 1
     for col, value in enumerate(values, 1):
         cell = sheet.cell(i, col)
         if isinstance(value, int) and abs(value) >= 10**15:
@@ -59,15 +66,21 @@ def append(sheet, i, values, editing=False, unit_input=False):
         editable = editing and (4 <= col <= 7 or (col == 3 and unit_input))
         color = ("E0F2E9" if i % 2 else "EBF7F1") if editable else ("F0F4F6" if i % 2 else "FAFBFC")
         cell.fill = PatternFill("solid", fgColor=color)
-        cell.alignment = Alignment(vertical="center", wrap_text=col == 1 or "\n" in str(value))
+        wrap = col == 1 or "\n" in str(value) or (editing and col in (2, 4, 5, 7))
+        cell.alignment = Alignment(vertical="center", wrap_text=wrap, indent=1)
+        cell.font = Font(name="Malgun Gothic", size=10, color="125747" if editable else "20363B")
+        if wrap and value:
+            width = max(1, int(sheet.column_dimensions[get_column_letter(col)].width) - 5)
+            lines = max(lines, sum(1 + sum(1 if ord(c) < 128 else 2 for c in line) // width
+                                   for line in str(value).split("\n")))
         if editable:
             cell.number_format = "@"
             cell.protection = Protection(locked=False)
-            if col == 4:
+            if col == (3 if unit_input else 4):
                 cell.border = Border(left=DIVIDER)
             elif col == 7:
                 cell.border = Border(right=DIVIDER)
-    sheet.row_dimensions[i].height = 34 if editing or any("\n" in str(v) for v in values) else 22
+    sheet.row_dimensions[i].height = min(405, max(26 if editing else 22, 17 * lines + 5))
 
 
 def finish(book, sheet, path):
@@ -92,10 +105,27 @@ def row_digest(columns):
     return hashlib.sha256(json.dumps(columns).encode()).hexdigest()
 
 
-def original(key, sample):
+def parent_path(route):
+    """Use slash-separated parent names only for display. Match by the USDA identity."""
+    parents = route[:-1]
+    if len(parents) > 1 and (parents[0].browse_name == "Objects" or parents[0].identifier == "i=85"):
+        parents = parents[1:]
+
+    def escape(part):
+        return part.replace("%", "%25").replace("/", "%2F").replace("\n", "%0A").replace("\r", "%0D")
+
+    return "/".join(escape(s.name) for s in parents) or "경로 미확인"
+
+
+def original(key, sample, standard=True):
     endpoint, uri, node = key
-    name = sample.server_name or sample.browse_name or sample.display_name
-    cols = (sample.path_text, name, sample.unit, sample.data_type, node, uri, endpoint)
+    if standard:
+        path = "\n".join(sorted(parent_path(p) for p in sample.paths)) or "경로 미확인"
+        name = sample.browse_name or sample.server_name or sample.display_name or node
+    else:
+        path = sample.path_text
+        name = sample.server_name or sample.browse_name or sample.display_name
+    cols = (path, name, sample.unit, sample.data_type, node, uri, endpoint)
     digest = hashlib.sha256(json.dumps([key, signature(sample)]).encode()).hexdigest()
     return (*cols, digest)
 
@@ -106,8 +136,8 @@ class TemplateErrors(ValueError):
         super().__init__(f"오류 {len(issues)}건 · 매핑을 적용하지 않았습니다.\n" + "\n".join(issues[:5]))
 
 
-def original_matches(key, sample, cols):
-    if original(key, sample) == cols:
+def original_matches(key, sample, cols, standard):
+    if original(key, sample, standard) == cols:
         return True
     # Verify the original subset with its stored digest when browsing has
     # revealed additional paths since the template was exported.
@@ -115,41 +145,55 @@ def original_matches(key, sample, cols):
         return False
     paths = {}
     for route in sample.paths:
-        name = " › ".join(n.name for n in route)
+        name = parent_path(route) if standard else " › ".join(n.name for n in route)
         if name in paths:
             return False
         paths[name] = route
     names = cols[0].split("\n")
     if any(n not in paths for n in names):
         return False
-    return original(key, replace(sample, paths=tuple(paths[n] for n in names))) == cols
+    return original(key, replace(sample, paths=tuple(paths[n] for n in names)), standard) == cols
 
 
 def template(path, snapshot, rules):
-    book, sheet = create_sheet("태그 매핑", HEADERS, (45, 27, 16, 25, 25, 23, 28, 15, 32, 36, 44, 14, 14), True)
-    sheet["A1"].comment = Comment("녹색 칸만 편집하세요. 수신 단위가 없는 태그는 C열에 원본 단위를 입력합니다.", "USDA Translator")
-    sheet["C1"].comment = Comment("원본 단위가 비어 있으면 정의서의 단위를 입력하세요. 0~1은 fraction, 0~100은 %입니다.", "USDA Translator")
-    for col, text in zip("DEFG", (
+    book, sheet = create_sheet("태그 매핑", HEADERS, (40, 21, 17, 22, 24, 23, 28, 16, 30, 39, 44, 14, 14), True)
+    notes = (
+        "수신한 태그의 상위 경로입니다. 각 계층을 /로 구분합니다. 이름 안의 /는 %2F로 표시합니다. 같은 태그의 다른 경로는 줄을 바꿔 표시합니다.",
+        "노란색은 경로와 코드가 같은 태그입니다. 셀 메모 또는 I열 NodeId와 J열 Namespace URI로 구분하세요.",
+        "수신 단위가 없으면 정의서의 원본 단위를 입력하세요. 0~1은 fraction, 0~100은 %입니다.",
         "예시  Stream 1, Tank 1. 제외하려면 대상에 ‘제외’만 입력하고 측정 항목과 출력 단위는 비우세요.",
-        "예시  Pressure, Temperature, Level. 비워 둔 행은 기존 매핑을 유지합니다.",
+        "예시  Pressure, Temperature, Level. 편집하지 않은 행은 기존 매핑을 유지합니다.",
         "비우면 원본 단위를 유지합니다. 원본 fraction을 %로 출력하면 100을 곱합니다. 단위가 없는 항목에는 ‘단위 없음’을 입력하세요.",
-        "선택 사항. 예시  분리기 입구 압력")):
-        sheet[col + "1"].comment = Comment(text, "USDA Translator")
+        "선택 사항. 예시  분리기 입구 압력",
+    )
+    for i, text in enumerate(notes, 1):
+        comment = Comment(text, "USDA Translator")
+        comment.width, comment.height = 310, 86
+        sheet.cell(1, i).comment = comment
     sheet.column_dimensions["L"].hidden = True
     sheet.column_dimensions["M"].hidden = True
-    ordered = sorted(snapshot.tags.items(), key=lambda pair: (natural_key(pair[1].path_text),
-                                                            natural_key(pair[1].display_name), pair[0]))
-    for i, (key, sample) in enumerate(ordered, 2):
-        src = original(key, sample)
+    sources = {key: original(key, sample) for key, sample in snapshot.tags.items()}
+    labels = Counter(src[:2] for src in sources.values())
+    ordered = sorted(sources, key=lambda key: (natural_key(sources[key][0]), natural_key(sources[key][1]), key))
+    for i, key in enumerate(ordered, 2):
+        sample, src = snapshot.tags[key], sources[key]
         rule = rules.get(key)
         fields = ("",) * 4
-        if rule and rule.matches(sample):
+        if rule and not rule.matches(sample):
+            rule = None
+        if rule:
             if rule.excluded:
                 fields = ("제외", "", "", rule.description)
             else:
                 fields = (rule.target, rule.quantity, "단위 없음" if rule.unitless else rule.unit, rule.description)
-        source_unit = sample.unit or (rule.input_unit if rule and rule.matches(sample) else "")
+        source_unit = sample.unit or (rule.input_unit if rule else "")
         append(sheet, i, (*src[:2], source_unit, *fields, *src[3:], row_digest(src)), True, not sample.unit)
+        if labels[src[:2]] > 1:
+            tag = sheet.cell(i, 2)
+            tag.fill = PatternFill("solid", fgColor="FFE8AB")
+            tag.comment = Comment(f"같은 경로와 코드가 {labels[src[:2]]}개입니다.\n"
+                                  f"NodeId   {key[2]}\nNamespace URI   {key[1]}", "USDA Translator")
+            tag.comment.width, tag.comment.height = 340, 90
     finish(book, sheet, path)
 
 
@@ -159,6 +203,7 @@ class Review:
     entries: dict = field(default_factory=dict)
     missing: list = field(default_factory=list)
     changed: list = field(default_factory=list)
+    skipped: int = 0
 
 
 def inspect_template(path, snapshot, rules):
@@ -167,12 +212,12 @@ def inspect_template(path, snapshot, rules):
     entries, issues, seen, lines = report.entries, [], set(), {}
     try:
         if "태그 매핑" not in book.sheetnames:
-            raise ValueError("Translator에서 ‘매핑표 내보내기’로 만든 태그 매핑 파일을 선택하세요.")
+            raise ValueError("‘매핑 Excel 만들기’로 생성한 파일을 선택하세요. 현장 양식은 ‘현장 정의서 대조’에서 엽니다.")
         sheet = book["태그 매핑"]
         rows = sheet.iter_rows(max_col=len(HEADERS))
         header = tuple(c.value for c in next(rows, ()))
         legacy = header == OLD_HEADERS[:-1] + (None,)
-        if header not in (HEADERS, V1_HEADERS, OLD_HEADERS) and not legacy:
+        if header not in (HEADERS, V2_HEADERS, V1_HEADERS, OLD_HEADERS) and not legacy:
             raise ValueError("열 이름과 순서를 원래 양식대로 유지하세요.")
         for line, cells in enumerate(rows, 2):
             if any(c.data_type == "f" for c in cells):
@@ -181,12 +226,14 @@ def inspect_template(path, snapshot, rules):
             cols = tuple("" if c.value is None else str(c.value) for c in cells)
             fields = cols[3:7]
             if not any(v.strip() for v in fields):
+                if any(cols):
+                    report.skipped += 1
                 continue
             original_key = cols[10], cols[9], cols[8]
             key = (snapshot.source, *original_key[1:])
             src = cols[:3] + cols[7:12]
             input_unit = ""
-            if header == HEADERS and cols[2] and row_digest(src) != cols[12]:
+            if header in (HEADERS, V2_HEADERS) and cols[2] and row_digest(src) != cols[12]:
                 src = (*src[:2], "", *src[3:])
                 input_unit = cols[2].strip()
             sample = snapshot.tags.get(key)
@@ -194,7 +241,7 @@ def inspect_template(path, snapshot, rules):
             if not all(original_key) or report.source != original_key[0]:
                 issues.append(f"{line}행  서버 주소나 태그 주소를 확인하세요.")
             elif not legacy and row_digest(src) != cols[12]:
-                issues.append(f"{line}행  원본 열이 바뀌었습니다. 녹색 열만 편집하세요. {key[2]}")
+                issues.append(f"{line}행  원본 열이 바뀌었습니다. 녹색 칸만 편집하세요. {key[2]}")
             elif key in seen:
                 issues.append(f"{line}행  태그 주소가 중복됩니다. {key[2]}")
             elif legacy and sample is None:
@@ -202,7 +249,7 @@ def inspect_template(path, snapshot, rules):
             elif sample is None:
                 report.missing.append(key)
             elif ((report.source != snapshot.source and (not sample.paths or not sample.data_type))
-                  or not original_matches(original_key, sample, src)):
+                  or not original_matches(original_key, sample, src, header == HEADERS)):
                 report.changed.append(key)
             else:
                 try:
@@ -231,7 +278,7 @@ def inspect_template(path, snapshot, rules):
     if issues:
         raise TemplateErrors(issues)
     if not seen:
-        raise ValueError("녹색 열에 대상과 측정 항목을 입력하세요.")
+        raise ValueError("D열에 측정 대상, E열에 측정 항목을 입력한 뒤 다시 불러오세요.")
     validate(snapshot.source, rules | entries)
     return report
 

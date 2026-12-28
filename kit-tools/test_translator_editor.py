@@ -22,7 +22,8 @@ from definitions import SheetPlan, common_namespace, compare, compare_many, gues
 from hd_usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
 from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
-from workbook import HEADERS, OLD_HEADERS, TemplateErrors, export_results, inspect_template, read_template, template
+from workbook import (HEADERS, OLD_HEADERS, V1_HEADERS, V2_HEADERS, TemplateErrors, export_results,
+                      inspect_template, original, read_template, row_digest, template)
 
 settings = tempfile.TemporaryDirectory()
 QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, settings.name)
@@ -228,10 +229,16 @@ class EditorTests(unittest.TestCase):
             self.assertFalse(sheet["D2"].protection.locked)
             self.assertFalse(sheet["C2"].protection.locked)  # No engineering unit on this source.
             self.assertTrue(sheet["B2"].protection.locked)
-            for i, title in enumerate(OLD_HEADERS, 1):
-                sheet.cell(1, i).value = title
-            book.save(path)
-        self.assertEqual(read_template(path, self.data, {}), self.rules)
+            # Earlier workbooks stored the full breadcrumb including the leaf.
+            for row in list(sheet.rows)[1:]:
+                key = row[10].value, row[9].value, row[8].value
+                src = original(key, self.data.tags[key], standard=False)
+                row[0].value, row[1].value, row[12].value = src[0], src[1], row_digest(src)
+            for headers in (OLD_HEADERS, V1_HEADERS, V2_HEADERS):
+                for i, title in enumerate(headers, 1):
+                    sheet.cell(1, i).value = title
+                book.save(path)
+                self.assertEqual(read_template(path, self.data, {}), self.rules)
 
     def test_file_round_trip_and_status(self):
         path = self.path / "매핑.json"
@@ -485,6 +492,41 @@ class EditorTests(unittest.TestCase):
         self.assertTrue(w.reading.text().startswith("0 "))
         w.cancel_draft()
         w.close()
+
+    def test_standard_excel_multiple_paths_do_not_duplicate_rows(self):
+        route, = self.sample.paths
+        other = (route[0], replace(route[-2], identifier="i=908", display_name="Line/01"), route[-1])
+        xlsx = self.path / "routes.xlsx"
+        joined = replace(self.sample, paths=(route, other))
+        snap = replace(self.data, tags={self.key: joined})
+        template(xlsx, snap, {})
+        with closing(load_workbook(xlsx)) as book:
+            sheet = book.active
+            self.assertEqual(sheet.max_row, 2)
+            self.assertEqual(sheet["A2"].value, "Line%2F01\n공정 A/배관/EQ_001")
+            self.assertEqual(sheet["B2"].value, "A001")
+            sheet["D2"], sheet["E2"] = "Stream 1", "Pressure"
+            book.save(xlsx)
+        reordered = replace(joined, paths=(other, route))
+        report = inspect_template(xlsx, replace(snap, tags={self.key: reordered}), {})
+        self.assertEqual(report.entries[self.key].target, "Stream 1")
+        self.assertEqual(report.changed, [])
+        fewer = replace(snap, tags={self.key: self.sample})
+        self.assertEqual(inspect_template(xlsx, fewer, {}).changed, [self.key])
+
+    def test_standard_excel_partial_edit_preserves_unfilled_rows(self):
+        xlsx = self.path / "partial.xlsx"
+        template(xlsx, self.data, {})
+        with closing(load_workbook(xlsx)) as book:
+            sheet = book.active
+            self.assertEqual(sheet["I2"].value, self.key[2])
+            sheet["D3"], sheet["E3"] = "Stream 1", "Temperature"
+            book.save(xlsx)
+        report = inspect_template(xlsx, self.data, self.rules)
+        self.assertEqual(report.skipped, len(self.data.tags) - 1)
+        self.assertEqual(len(report.entries), 1)
+        self.assertNotIn(self.key, report.entries)
+        self.assertEqual((self.rules | report.entries)[self.key], self.rule)
 
     def test_extra_routes_and_real_metadata_changes(self):
         sample = replace(self.sample, state="Current")

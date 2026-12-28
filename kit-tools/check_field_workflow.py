@@ -241,6 +241,38 @@ async def test(endpoint, book, out):
         await until(lambda: editor.snapshot and editor.status == "Live")
         assert not editor.rules and len(editor.rows) == len(rows)
         print("USDA", Counter(m.status for m in editor.rows.values()))
+        # Start with only the received USDA. The supplier file supplies meaning and
+        # units, never a replacement for the addresses written by the receiver.
+        capture(editor, pictures / "unmapped.png")
+        blank, edited = out / "from-usda.xlsx", out / "edited.xlsx"
+        save(editor, editor.template_button, blank)
+        with closing(load_workbook(blank)) as wb:
+            sheet = wb["태그 매핑"]
+            assert sheet.max_row == len(rows) + 1
+            for cells in list(sheet.rows)[1:]:
+                address = cells[8].value
+                row = expected[address]
+                assert cells[0].value == "/".join(row[0].split(" / ")[1:])
+                assert cells[1].value == row[1]
+                assert cells[9].value == uri
+                assert all(c.value is None for c in cells[2:7])
+                cells[2].value, cells[3].value, cells[4].value = row[6], row[4], NAMES[row[5]]
+                if row[6] == "fraction":
+                    cells[5].value = "%"
+            wb.save(edited)
+
+        def approve_excel(dialog):
+            capture(dialog, pictures / "standard-review.png")
+            click(next(b for b in dialog.findChildren(QPushButton) if b.text() == "매핑 적용"))
+
+        open_file(editor.import_button, edited, approve_excel)
+        verify()
+        editor.tabs.setCurrentIndex(1)
+        capture(editor, pictures / "standard-results.png")
+        editor.tabs.setCurrentIndex(0)
+        print("PASS: USDA to standard Excel and back", len(editor.rules))
+        click(editor.undo_button)
+        assert not editor.rules
         split = book.with_name("계층별_태그_정의서.xlsx")
         if split.exists():
             def check_split(d):

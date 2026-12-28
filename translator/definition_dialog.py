@@ -102,7 +102,11 @@ class DefinitionDialog(QDialog):
                            "selection-color:#123d2f;} QListWidget::item {padding:5px;}")
         self.stack = QStackedWidget()
         layout.addWidget(self.stack, 1)
-        self.form = Columns(read_sheets(filename), snapshot)
+        sheets = read_sheets(filename)
+        mapping = sheets.get("태그 매핑")
+        if mapping and "원본 확인" in mapping[0] and "NodeId" in mapping[0]:
+            raise ValueError("Translator에서 만든 파일입니다. ‘매핑 Excel 불러오기’를 사용하세요.")
+        self.form = Columns(sheets, snapshot)
         scroll = QScrollArea()
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget {background:#f4f7f6;}")
         scroll.setWidget(self.form)

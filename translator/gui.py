@@ -253,16 +253,16 @@ class Translator(QWidget):
             QShortcut(shortcut, self, activated=lambda b=widget: b.click() if b.isVisible() else None)
             widget.setToolTip(widget.text() + "  " + shortcut)
             bar.addWidget(widget)
-        self.definition_button = button("태그 정의서 불러오기", self.open_definitions)
-        self.definition_button.setToolTip("현장 Excel 열을 지정하고 수신한 주소와 대조합니다.")
+        self.template_button = button("매핑 Excel 만들기", lambda: self.export(True))
+        self.template_button.setToolTip("현재 USDA의 모든 태그를 기록합니다. 이미 지정한 매핑도 함께 저장합니다.")
+        self.import_button = button("매핑 Excel 불러오기", self.import_excel)
+        self.import_button.setToolTip("Excel에 입력한 측정 대상, 측정 항목, 단위를 수신 태그와 대조합니다.")
+        bar.addWidget(self.template_button)
+        bar.addWidget(self.import_button)
+        bar.addSpacing(10)
+        self.definition_button = button("현장 정의서 대조", self.open_definitions)
+        self.definition_button.setToolTip("다른 양식의 Excel을 열고 시트와 열을 직접 지정합니다.")
         bar.addWidget(self.definition_button)
-        self.excel = QPushButton("매핑표 편집 (Excel)  ")
-        menu = QMenu(self.excel)
-        self.template_button = menu.addAction("매핑표 내보내기…", lambda: self.export(True))
-        self.import_button = menu.addAction("편집한 매핑표 불러오기…", self.import_excel)
-        self.excel.setMenu(menu)
-        self.excel.setToolTip("여러 태그의 측정 대상과 항목을 Excel에서 편집합니다.")
-        bar.addWidget(self.excel)
         self.result_button = QPushButton("변환 결과 내보내기 (Excel)  ")
         self.result_button.setToolTip("현재 시점의 값과 단위를 Excel에 기록합니다.")
         menu = QMenu(self.result_button)
@@ -445,7 +445,7 @@ class Translator(QWidget):
 
     def controls(self):
         ready = bool(self.snapshot and self.rows)
-        for widget in (self.open_json, self.definition_button, self.excel, self.absent_button, self.recent,
+        for widget in (self.open_json, self.definition_button, self.template_button, self.import_button, self.absent_button, self.recent,
                        self.result_button, self.filtered_button, self.tree, self.search, self.filter,
                        *self.alerts.values()):
             widget.setEnabled(ready and not self.form_dirty)
@@ -549,7 +549,7 @@ class Translator(QWidget):
             self.recent.setToolTip(f"이 서버에서 마지막으로 사용한 매핑을 확인합니다.\n{recent}")
         self.refresh(snapshot)
         self.resume()
-        self.message("")
+        self.message("‘매핑 Excel 만들기’로 전체 태그를 내보내거나 작성한 매핑 Excel을 불러오세요.")
 
     def settings_key(self):
         return "mapping/" + sha256(self.source.encode()).hexdigest()
@@ -715,7 +715,7 @@ class Translator(QWidget):
             self.filter.setCurrentText(self.tab_filters[index])
         self.original.setVisible(not index or self.current is not None)
         self.editor.setVisible(not index)
-        for widget in (self.definition_button, self.excel, self.undo_button, self.redo_button):
+        for widget in (self.definition_button, self.template_button, self.import_button, self.undo_button, self.redo_button):
             widget.setVisible(not index)
         self.result_button.setVisible(bool(index))
         self.filtered_button.setVisible(False)
@@ -913,7 +913,7 @@ class Translator(QWidget):
         self.filtered_button.setVisible(bool(self.mode and 0 < total < len(self.rows) and not same_as_mapped))
         self.filtered_button.setText(f"현재 목록 ({total:,}개)")
         if self.mode and category == "매핑 완료" and not count:
-            self.empty.setText("매핑 완료된 태그가 없습니다. ‘태그 매핑’에서 현장 정의서를 열거나 저장한 JSON을 불러오세요.")
+            self.empty.setText("‘태그 매핑’에서 매핑 Excel이나 저장한 JSON을 불러오세요.")
         else:
             self.empty.setText("조건에 맞는 태그가 없습니다.")
         self.empty.setVisible(not total)
@@ -1234,7 +1234,7 @@ class Translator(QWidget):
     def export(self, mapping, visible=False, mapped=False):
         if not self.ready():
             return
-        title, name = ("매핑표 내보내기 (Excel)", "tag-mapping.xlsx") if mapping else ("변환 결과 내보내기 (Excel)", "measurements.xlsx")
+        title, name = ("매핑 Excel 만들기", "태그_매핑.xlsx") if mapping else ("변환 결과 내보내기 (Excel)", "measurements.xlsx")
         keys = [k for k, item in self.items.items() if not item.isHidden()] if visible else None
         if mapped:
             keys = [k for k in self.items if self.category(k) == "매핑 완료"]
@@ -1257,8 +1257,10 @@ class Translator(QWidget):
         except Exception as exc:
             self.message(f"Excel 파일을 저장하지 못했습니다. {exc}", True)
             return
-        self.message(f"{path.name} 저장 완료" + ("    ·    녹색 열을 채운 뒤 ‘매핑표 편집 (Excel)’에서 불러오세요."
-                                               if mapping else f" · {len(rows):,}개"))
+        if mapping:
+            self.message(f"전체 {len(snapshot.tags):,}개 저장 · {path.name}   |   C열 원본 단위, D열 측정 대상, E열 측정 항목을 채운 뒤 ‘매핑 Excel 불러오기’를 누르세요.")
+        else:
+            self.message(f"{path.name} 저장 완료 · {len(rows):,}개")
 
     def open_definitions(self):
         if not self.ready():
@@ -1312,7 +1314,7 @@ class Translator(QWidget):
     def import_excel(self):
         if not self.ready():
             return
-        name, _ = QFileDialog.getOpenFileName(self, "편집한 매핑표 불러오기 (Excel)", "", "Excel (*.xlsx)")
+        name, _ = QFileDialog.getOpenFileName(self, "매핑 Excel 불러오기", "", "Excel (*.xlsx)")
         if not name or not self.snapshot:
             return
         try:
@@ -1346,9 +1348,18 @@ class Translator(QWidget):
                     except OSError as err:
                         self.message(str(err), True)
             return
+        note = (f"입력한 태그 {len(entries):,}개를 적용합니다. "
+                f"미입력 {report.skipped:,}개와 원본을 확인할 수 없는 태그는 기존 매핑을 유지합니다.")
+        unknown = sum(not (rule.excluded or rule.unitless or rule.unit) for rule in entries.values())
+        if unknown:
+            note += f"\n단위 미확인 {unknown:,}개는 단위를 지정하기 전까지 값이 표시되지 않습니다."
         if self.confirm_import("Excel 매핑 확인", report.source, updated, report.missing, report.changed,
-                               "매핑 적용", "입력한 행만 반영합니다. 빈 행과 대조할 수 없는 태그는 건너뜁니다."):
-            self.message("매핑표 반영 완료 · JSON 저장 전" if self.dirty else "매핑표 반영 완료")
+                               "매핑 적용", note):
+            self.search.clear()
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+            self.filter.setCurrentIndex(0)
+            self.message(f"매핑 {len(entries):,}개 적용   ·   ‘변환 결과’에서 값을 확인하세요."
+                         + ("   설정을 보관하려면 ‘JSON 저장’을 누르세요." if self.dirty else ""))
 
     def check_import(self, entries, updated):
         outputs = {rule.output for rule in entries.values()}
