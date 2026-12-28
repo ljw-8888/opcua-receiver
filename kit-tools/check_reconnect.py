@@ -8,6 +8,7 @@ import socket
 import tempfile
 import traceback
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import omni.kit.app
@@ -69,8 +70,13 @@ def saved_rows(path):
     with closing(load_workbook(path, read_only=True)) as book:
         rows = iter(book["최신값"].values)
         header = next(rows)
-        records = (dict(zip(header, values)) for values in rows)
-        return {row["NodeId"]: row for row in records}
+        assert "수신 시각 (KST)" in header
+        result = {}
+        for values in rows:
+            row = dict(zip(header, values))
+            row["수신 시각"] = row["수신 시각 (KST)"]
+            result[row["NodeId"]] = row
+        return result
 
 
 def table_values(panel):
@@ -83,8 +89,9 @@ def table_values(panel):
         children = ui.Inspector.get_children(widget)
         if isinstance(widget, ui.HStack):
             labels = [child.text for child in children if isinstance(child, ui.Label)]
-            if len(labels) == 6:
-                result[labels[1]] = (labels[2], labels[3])
+            # Tag, path, NodeId, value, unit, quality, received time.
+            if len(labels) == 7:
+                result[labels[2]] = (labels[3], labels[4])
         else:
             containers.extend(child for child in children if isinstance(child, ui.Container))
     return result
@@ -200,7 +207,10 @@ async def exercise(directory, suffix):
                 check((row["value"], row["unit"], row["data_type"]) == (expected, unit, "Int64"), name + " API")
                 check(displayed == (str(expected), unit), name + " Kit table")
                 check((disk["값"], disk["단위"], disk["연결 상태"]) == (expected, unit, "Connected"), name + " workbook")
-                check(disk["수신 시각"] == row["received_at"] and disk["수신 시각"] != before[node]["수신 시각"], name + " timestamp")
+                stamp = datetime.fromisoformat(disk["수신 시각"])
+                check(stamp.utcoffset() == timedelta(hours=9 if suffix == "xlsx" else 0), name + " time zone")
+                check(stamp == datetime.fromisoformat(row["received_at"]) and
+                      disk["수신 시각"] != before[node]["수신 시각"], name + " timestamp")
             check(not bad_pairs, f"transient mismatches {bad_pairs}")
             print("NAMESPACE:", ns1, "->", ns2, "MISMATCHES:", bad_pairs, flush=True)
             if suffix == "usda":

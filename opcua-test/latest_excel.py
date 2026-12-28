@@ -10,10 +10,11 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from telemetry import LEGACY_PREFIX, NAMESPACE, excel_value, load_tags
+from display_format import korea_time
 
 
-HEADERS = ("설비", "항목", "값", "단위", "품질", "측정 시각", "수신 시각",
-           "연결 상태", "저장 시각", "Namespace URI", "NodeId", "Endpoint",
+HEADERS = ("설비", "항목", "값", "단위", "품질", "측정 시각 (KST)", "수신 시각 (KST)",
+           "연결 상태", "저장 시각 (KST)", "Namespace URI", "NodeId", "Endpoint",
            "서버 경로", "BrowseName", "원본 표시명", "서버 단위", "자료형")
 FIELDS = ("asset", "metric", "value", "unit", "quality", "source_timestamp", "received_at",
           "connection", "saved_at", "namespace_uri", "identifier", "source",
@@ -104,7 +105,10 @@ def save_latest(path, rows, definitions, *, preview=False):
         layout.freeze_panes = "D5"
     for i, row in enumerate(rows, 2):
         for j, field in enumerate(FIELDS, 1):
-            literal(sheet.cell(i, j), row.get(field, ""))
+            value = row.get(field, "")
+            if field in ("source_timestamp", "received_at", "saved_at"):
+                value = korea_time(value)
+            literal(sheet.cell(i, j), value)
     temp = None
     try:
         with NamedTemporaryFile(dir=path.parent, suffix=".xlsx", delete=False) as f:

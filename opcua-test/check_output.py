@@ -4,6 +4,7 @@ import os
 import socket
 import tempfile
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -90,6 +91,12 @@ async def exercise(directory):
             assert "첫 데이터 수신" in trace
             before = sample(path)
             assert before["opcua:periodSeconds"] == 0.25
+            utc = datetime.fromisoformat(before["opcua:receivedAt"])
+            assert utc.utcoffset() == timedelta()
+            panel.sync_tree()
+            item = panel.items[next(iter(panel.chosen))]
+            assert item.text(5) == utc.astimezone(gui.KST).strftime("%H:%M:%S")
+            assert datetime.fromisoformat(item.toolTip(5)) == utc
             assert before["opcua:unit"] == "bar" and before["opcua:sampleState"] == "Current"
         await until(lambda: sample(path).get("opcua:connection") == "Reconnecting")
         panel.reset_browser()
@@ -119,6 +126,9 @@ async def exercise(directory):
                 header, values = xl["최신값"].values
                 row = dict(zip(header, values))
                 assert (row["값"], row["단위"], row["연결 상태"]) == (200, "kPa", "Connected")
+                for field in ("측정 시각 (KST)", "수신 시각 (KST)", "저장 시각 (KST)"):
+                    assert datetime.fromisoformat(row[field]).utcoffset() == timedelta(hours=9)
+                assert datetime.fromisoformat(row["수신 시각 (KST)"]) == datetime.fromisoformat(new["opcua:receivedAt"])
             panel.set_field("format", gui.USDA)
             assert panel.get(panel.file_key) == str(path)
             panel.start()

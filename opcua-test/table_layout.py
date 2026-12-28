@@ -1,6 +1,6 @@
 """Resizable desktop tables with per-view column and navigation widths."""
 from PySide6.QtCore import QObject, QEvent, QSettings, Qt
-from PySide6.QtWidgets import QHeaderView, QAbstractItemView, QMenu
+from PySide6.QtWidgets import QHeaderView, QAbstractItemView, QMenu, QComboBox, QTreeWidgetItem
 
 
 class TableLayout(QObject):
@@ -94,3 +94,43 @@ class TableLayout(QObject):
         if event.type() == QEvent.Type.Resize:
             self._fit()
         return False
+
+
+class PrecisionBox(QComboBox):
+    """Precision is a view setting. The snapshot and exported values stay intact."""
+    def __init__(self, settings, digits):
+        super().__init__()
+        self.digits = digits
+        self.setAccessibleName("표시 소수 자릿수")
+        self.setToolTip("표의 소수 자릿수만 바꿉니다. 저장값은 그대로 유지됩니다.")
+        self.addItem("소수점 자동")
+        self.addItems([f"소수점 {n}자리" for n in range(9)])
+        index = settings.value("precision", 0, type=int)
+        self.setCurrentIndex(index if 0 <= index < self.count() else 0)
+        self.currentIndexChanged.connect(lambda i: settings.setValue("precision", i))
+
+    def display(self, value, empty="—"):
+        if value is None:
+            return empty
+        if not isinstance(value, float):
+            return str(value)
+        places = self.currentIndex() - 1
+        if places < 0:
+            return format(value, f".{self.digits}g")
+        text = format(value, f".{places}f")
+        if value and float(text) == 0:
+            return "≈" + text.lstrip("-")
+        return text
+
+
+class TagItem(QTreeWidgetItem):
+    order = ()
+
+    def set_order(self, order):
+        if self.order == order:
+            return False
+        self.order = order
+        return True
+
+    def __lt__(self, other):
+        return self.order < other.order

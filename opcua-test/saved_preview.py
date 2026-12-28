@@ -104,7 +104,7 @@ class SavedPreview(QDialog):
             try:
                 if self.isVisible():
                     self.render(tables)
-                self.info.setText(f"{path.name}   ·   마지막 저장 성공 (UTC)  {stamp}")
+                self.info.setText(f"{path.name}   ·   마지막 저장 성공 (KST)  {stamp}")
                 if self.show_excel:
                     try:
                         if self.worker is None:

@@ -24,7 +24,8 @@ if sys.platform == "win32":
     libs = [(str(pxr / name), "pxr") for name in ("usd_ms.dll", "tbb.dll")]
 else:
     libs = [(str(p), "usd_core.libs") for p in (pxr.parent / "usd_core.libs").glob("*.so*")]
-a = Analysis([str(root / "gui.py")], datas=assets, binaries=libs, pathex=[str(root), str(extension), str(root.parent / "opcua-test")],
+a = Analysis([str(root / "gui.py")], datas=assets, binaries=libs, pathex=[str(root), str(extension), str(root.parent / "opcua-test"),
+                      str(extension.parent / "hd.opcua.receiver" / "hd_opcua_receiver")],
              hiddenimports=bindings, excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick"])
 exe = EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [], name="USDA-Translator",
           icon=icon if sys.platform == "win32" else None, console=False, upx=False)

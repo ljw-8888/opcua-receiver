@@ -48,7 +48,7 @@ cd opcua-receiver-app
 
 수신기가 갱신하는 USDA를 **USDA-Translator.exe → USDA 열기**에서 연다. 시험 서버라면 **JSON 불러오기**에서 [시험 서버용 매핑](translator/test-server/test-server-mapping.json)을 선택한다. **변환 결과**에서 `Stream 1 Pressure`를 검색하면 해당 배관의 압력과 단위가 보인다.
 
-다른 서버의 태그는 원본 경로를 확인한 뒤 대상과 측정 항목을 지정한다. 여러 행을 편집할 때는 **Excel 일괄 편집**을 사용한다. [Windows 매핑 가이드](translator/README.md) · [시험 서버용 편집 파일](translator/test-server/test-server-mapping.xlsx)
+다른 서버의 태그는 원본 경로를 확인한 뒤 측정 대상과 측정 항목을 지정한다. 여러 행은 **매핑표 편집 (Excel)**에서 한꺼번에 편집한다. 같은 설정을 다시 쓰거나 Kit에서 사용하려면 **JSON 저장**을 누른다. **변환 결과 내보내기 (Excel)**은 현재 값을 대조할 때 쓴다. [Windows 매핑 가이드](translator/README.md) · [시험 서버용 편집 파일](translator/test-server/test-server-mapping.xlsx)
 
 <a id="asyncua-rebuild"></a>
 <a id="테스트와-빌드"></a>
@@ -124,7 +124,7 @@ Kit을 다시 열 때도 두 확장을 사용하려면 각각 **Autoload**를 �
 같은 Kit 앱에서 **Window → Live USDA Translator → Open USDA...**로 수신기가 쓰고 있는 파일을 연다. 처음에는 모든 태그가 미매핑 상태다.
 
 - **시험 서버**에서는 **Load JSON...**으로 [시험 서버용 매핑](translator/test-server/test-server-mapping.json)을 연다. 113개를 모두 수신하면 112개를 변환하고 `System/Heartbeat`는 제외한다.
-- **설비별 코드**는 [Windows용 Translator](translator/README.md)에서 같은 USDA를 열고 변환 대상·측정 항목·출력 단위를 지정한다. **매핑 설정 → 저장**으로 만든 JSON을 Kit의 **Load JSON...**에서 불러온다.
+- **설비별 코드**는 [Windows용 Translator](translator/README.md)에서 같은 USDA를 열고 측정 대상·측정 항목·출력 단위를 지정한다. **JSON 저장**으로 만든 JSON을 Kit의 **Load JSON...**에서 불러온다.
 
 **Badge tags**에서 표시할 항목을 고른다. `No tag`가 뜨면 수신 목록과 적용한 매핑을 확인한다.
 

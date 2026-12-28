@@ -2,11 +2,12 @@
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from filelock import FileLock
 
+from .display_format import KST
 from .language import tr
 from .latest_excel import hysys_definitions, save_latest
 from .latest_usda import UsdaOutput, next_save, received_count
@@ -255,7 +256,7 @@ class Session:
                             tables = await asyncio.to_thread(save_latest, path, rows, self.definitions, preview=True)
                             saved = bool(tables)
                         if saved:
-                            self.last_save = datetime.now(timezone.utc).strftime("%H:%M:%S")
+                            self.last_save = datetime.now(KST).strftime("%H:%M:%S")
                             if not usda:
                                 self.preview = (path.name, self.last_save, tables)
                             self.save_status = tr("{name} 저장 완료 · {n:g}초 간격").format(name=path.name, n=seconds)

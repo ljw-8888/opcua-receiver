@@ -6,7 +6,7 @@ import logging
 import os
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from filelock import FileLock, Timeout
 from PySide6.QtCore import Qt, QSignalBlocker, QStandardPaths
@@ -19,8 +19,9 @@ from PySide6.QtWidgets import (
 
 from connection_diagnostics import ConnectionLog, error_code
 from latest_excel import hysys_definitions, save_latest
+from display_format import KST, korea_time, natural_key
 from saved_preview import SavedPreview
-from table_layout import TableLayout
+from table_layout import TableLayout, PrecisionBox, TagItem
 from telemetry import (LEGACY_PREFIX, NAMESPACE, Receiver, SECURITY_MODES, address_key, interval,
                        validate_endpoint)
 from latest_usda import UsdaOutput, next_save, received_count
@@ -266,7 +267,7 @@ class Panel(QWidget):
         self.actions.setMenu(menu)
         line.addWidget(self.actions)
         self.tree.setColumnCount(7)
-        self.tree.setHeaderLabels(["태그", "NodeId", "수신값", "단위", "품질", "수신 시각 (UTC)", "서버 경로"])
+        self.tree.setHeaderLabels(["태그", "NodeId", "수신값", "단위", "품질", "수신 시각 (KST)", "서버 경로"])
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
         self.tree.setRootIsDecorated(False)
@@ -300,6 +301,9 @@ class Panel(QWidget):
         self.browser_split.addWidget(self.tree)
         receive.addWidget(self.browser_split, 1)
         self.columns = TableLayout(self.tree, "receiver", self.browser_split)
+        self.precision = PrecisionBox(self.columns.settings, 7)
+        line.insertWidget(line.indexOf(self.scope) + 1, self.precision)
+        self.precision.currentIndexChanged.connect(self.sync_tree)
         self.columns.configure("tags", (250, 160, 107, 87, 78, 130, 169),
                                (4, 3, 1, 1, 1, 1, 3), (0, 6, 2, 3, 4, 5, 1))
         group = QGroupBox("수신값 저장")
@@ -350,7 +354,7 @@ class Panel(QWidget):
         self.save_status = QLabel("저장 대기")
         self.save_status.setWordWrap(True)
         status.addWidget(self.save_status, 1)
-        self.last_save = QLabel("마지막 저장 성공 (UTC)  —")
+        self.last_save = QLabel("마지막 저장 성공 (KST)  —")
         status.addWidget(self.last_save)
         self.note = QLabel("서버에 연결한 뒤 수신할 태그를 선택하세요.")
         self.note.setWordWrap(True)
@@ -706,6 +710,7 @@ class Panel(QWidget):
         catalog = self.receiver.catalog
         parent = (catalog.info.get(group.data(0, Qt.ItemDataRole.UserRole))
                   if group and catalog and not managing else None)
+        reorder = False
         checkable = not self.receiver.selected and self.receiver.state == "Connected" and not self.busy
         for tag in self.receiver.tags:
             key = tag["identifier"]
@@ -721,7 +726,7 @@ class Panel(QWidget):
             samples = self.receiver.samples if self.paused_samples is None else self.paused_samples
             sample = samples.get(key,{})
             value = sample.get("value")
-            shown = f"{value:.7g}" if isinstance(value, float) else ("" if value is None else str(value))
+            shown = self.precision.display(value, "")
             path = path_label(tag, parent, query)
             source = sample.get("unit", tag["unit"])
             requested = label.get("unit_override", "")
@@ -729,13 +734,14 @@ class Panel(QWidget):
             conflict = source and requested and source != requested
             if conflict:
                 shown = ""
-            stamp = sample.get("received_at", "").replace("T", " ").removesuffix("+00:00")
+            stamp = korea_time(sample.get("received_at"))
             values = (label["metric"], tag["node_id"], shown, unit, "단위 불일치" if conflict else sample.get("quality", ""),
                       stamp[11:19], path or "경로 미확인")
             item = self.items.get(key)
             if item is None:
-                item = self.items[key] = QTreeWidgetItem(self.tree)
+                item = self.items[key] = TagItem(self.tree)
                 item.setData(0, Qt.ItemDataRole.UserRole, key)
+            reorder |= item.set_order((natural_key(tag.get("path_text") or path), natural_key(label["metric"]), key))
             item.setHidden(False)
             item.setToolTip(6, tag.get("path_text") or "직접 등록한 태그는 서버에서 조회한 뒤 경로가 표시됩니다.")
             item.setToolTip(0, label["metric"] + "\n" + tag.get("path_text", ""))
@@ -751,6 +757,9 @@ class Panel(QWidget):
             for col, text in enumerate(values):
                 if item.text(col) != text:
                     item.setText(col, text)
+
+        if reorder:
+            self.tree.sortItems(0, Qt.SortOrder.AscendingOrder)
 
     def reset_browser(self):
         if self.browse_task:
@@ -858,7 +867,7 @@ class Panel(QWidget):
             ancestors.add(current.data(0, Qt.ItemDataRole.UserRole))
             current = current.parent()
         item.takeChildren()
-        for address, name in catalog.groups.get(node, ()):
+        for address, name in sorted(catalog.groups.get(node, ()), key=lambda pair: natural_key(pair[1])):
             if address not in ancestors:
                 child = QTreeWidgetItem(item, [name])
                 child.setData(0, Qt.ItemDataRole.UserRole, address)
@@ -1101,7 +1110,7 @@ class Panel(QWidget):
         self._final_connection = None
         self.stop_warning = ""
         self.save_status.setText("첫 수신 대기 중")
-        self.last_save.setText("마지막 저장 성공 (UTC)  —")
+        self.last_save.setText("마지막 저장 성공 (KST)  —")
         self.recording = asyncio.create_task(self.write_loop(path, seconds))
         self.note.setText(f"태그 {len(keys)}개 수신·저장을 시작했습니다.")
         self.sync_tree()
@@ -1131,8 +1140,8 @@ class Panel(QWidget):
                             saved = bool(tables)
                         if saved:
                             self.save_status.setText(f"{path.name} 저장 완료 · {seconds:g}초 간격 · 값 수신 {received_count(rows):,}/{len(rows):,}")
-                            stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
-                            self.last_save.setText("마지막 저장 성공 (UTC)  " + stamp)
+                            stamp = datetime.now(KST).strftime("%H:%M:%S")
+                            self.last_save.setText("마지막 저장 성공 (KST)  " + stamp)
                             if not usda:
                                 self.preview.saved(path, stamp, tables)
                         else:

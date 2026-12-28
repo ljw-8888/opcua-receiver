@@ -170,8 +170,9 @@ async def exercise(directory, count):
             index = panel.receiver.catalog.by_key
             assert len(index[shared]["paths"]) == 2
             assert index[raw]["paths"][0][-2]["browse_name"] == "A002"
-            assert panel.receiver.catalog.scope(area.child(1).data(0, gui.Qt.ItemDataRole.UserRole), True) == {shared}
-            panel.groups.setCurrentItem(area.child(1))
+            alias = next(area.child(i) for i in range(area.childCount()) if area.child(i).text(0) == "Group B")
+            assert panel.receiver.catalog.scope(alias.data(0, gui.Qt.ItemDataRole.UserRole), True) == {shared}
+            panel.groups.setCurrentItem(alias)
             assert panel.displayed_keys() == {shared}
             assert "Group B" in panel.items[shared].text(6)
             panel.search.setText("EQ_001")

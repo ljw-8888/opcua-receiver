@@ -12,6 +12,7 @@ import omni.ui as ui
 from omni.kit.menu.utils import MenuItemDescription, add_menu_items, remove_menu_items
 
 from . import language
+from .display_format import korea_time, natural_key
 from .language import tr
 from .receiver import SECURITY_MODES
 from .session import ROOT_NODE, SAVED_FIELDS, Session
@@ -398,15 +399,17 @@ class OpcUaExtension(omni.ext.IExt):
                     and self._group in catalog.info else s.members.get(self._group, set()))
         query = self._value("search").casefold().strip() if self._tab == 0 else ""
         parent = s.receiver.catalog.info.get(self._group) if s.receiver.catalog and query else None
-        return sorted(k for k in keys if k in s.tags and (not query or matches(
+        visible = (k for k in keys if k in s.tags and (not query or matches(
             s.tags[k], query, s.overrides.get(k, {}).get("metric", ""), parent)))
+        return sorted(visible, key=lambda k: (natural_key(s.tags[k].get("path_text", "")),
+                                              natural_key(s.tags[k]["metric"]), k))
 
     def _make_table(self):
         with ui.VStack(spacing=3):
             self._scope = ui.Label("", height=26, elided_text=True)
             with ui.HStack(height=28, spacing=4):
                 ui.Spacer(width=24)
-                titles = (tr("항목"), "NodeId", tr("마지막 수신값"), tr("단위"), tr("품질"), tr("수신 시각 (UTC)"), tr("서버 경로"))
+                titles = (tr("항목"), "NodeId", tr("마지막 수신값"), tr("단위"), tr("품질"), tr("수신 시각 (KST)"), tr("서버 경로"))
                 for i in (0, 6, 1, 2, 3, 4, 5):
                     ui.Label(titles[i], width=ui.Fraction(TABLE_WEIGHTS[i]), elided_text=True, tooltip=titles[i])
             self._table = ui.ScrollingFrame()
@@ -471,16 +474,18 @@ class OpcUaExtension(omni.ext.IExt):
             sample = samples.get(key, {})
             raw = sample.get("value")
             value = f"{raw:.7g}" if isinstance(raw, float) else ("" if raw is None else str(raw))
-            stamp = sample.get("received_at", "").replace("T", " ").removesuffix("+00:00")
+            stamp = korea_time(sample.get("received_at"))
             tag = s.tags.get(key, {})
             source = sample.get("unit", tag.get("unit", ""))
             unit = s.display_unit(key, source)
             if source and unit != source:
                 value = ""
-            for widget, text in zip(widgets, (value, unit, sample.get("quality", ""), stamp)):
+            for widget, text in zip(widgets, (value, unit, sample.get("quality", ""), stamp[11:19])):
                 if widget.text != text:
                     widget.text = text
                     widget.tooltip = text
+            widgets[0].tooltip = str(raw) if value else ""
+            widgets[-1].tooltip = stamp
 
     def _build_security(self):
         def field(key, title, enabled, secret=False, pick=False):
@@ -664,7 +669,7 @@ class OpcUaExtension(omni.ext.IExt):
                 ui.Label(tr("첫 저장을 기다리고 있습니다."), height=28)
                 return
             name, stamp, tables = self._preview_data
-            ui.Label(f"{name} · {tr('최근 저장 (UTC)')} {stamp}", height=28)
+            ui.Label(f"{name} · {tr('최근 저장 (KST)')} {stamp}", height=28)
             if self._sheet not in tables:
                 self._sheet = next(iter(tables))
             with ui.HStack(height=26, spacing=5):
@@ -785,7 +790,7 @@ class OpcUaExtension(omni.ext.IExt):
             self._update_values()
             if self._save_label:
                 self._save_label.text = tr(s.save_status)
-                self._last_label.text = tr("최근 저장 (UTC)") + "  " + (s.last_save or "-")
+                self._last_label.text = tr("최근 저장 (KST)") + "  " + (s.last_save or "-")
 
     def on_shutdown(self):
         global _active

@@ -20,7 +20,7 @@ import gui
 from hd_usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
 from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
-from workbook import TemplateErrors, export_results, inspect_template, read_template, template
+from workbook import HEADERS, OLD_HEADERS, TemplateErrors, export_results, inspect_template, read_template, template
 
 settings = tempfile.TemporaryDirectory()
 QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, settings.name)
@@ -39,6 +39,61 @@ class EditorTests(unittest.TestCase):
         self.rule = make_rule(self.sample, "Stream 1", "Pressure", "barG", "입구 압력")
         self.rules = {self.key: self.rule}
         self.addCleanup(_publish, None)
+
+    def test_kst_results_precision_and_source(self):
+        utc = "2026-12-31T15:05:06.789+00:00"
+        kst = "2027-01-01 00:05:06.789+09:00"
+        self.assertEqual(gui.korea_time(utc), kst)
+        self.assertEqual(gui.korea_time(kst), kst)
+        self.assertEqual(gui.korea_time(None), "")
+        self.assertEqual(gui.korea_time("invalid"), "")
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        self.addCleanup(w.close)
+        self.addCleanup(w.precision.setCurrentIndex, 0)
+        snap = replace(self.data, tags={**self.data.tags, self.key: replace(self.sample, received_at=utc)})
+        w.rules = self.rules
+        w.refresh(snap)
+        w.table.setCurrentItem(w.items[self.key])
+        w.tabs.setCurrentIndex(1)
+        self.assertEqual(w.filter.currentText(), "매핑 완료")
+        self.assertEqual(sum(not t.isHidden() for t in w.items.values()), 1)
+        self.assertEqual(w.items[self.key].text(8), "00:05:06")
+        self.assertFalse(w.original.isHidden())
+        self.assertEqual(w.node.text(), "i=1001")
+        self.assertIn("A001", w.detail.text())
+        self.assertIn("4.575", w.reading.text())
+        w.precision.setCurrentIndex(3)
+        self.assertEqual(w.items[self.key].text(2), "4.58")
+        self.assertEqual(w.snapshot.tags[self.key].received_at, utc)
+        self.assertFalse(w.health.text())  # Stopped publications are saved values.
+        out = self.path / "values.xlsx"
+        with patch.object(w, "save_path", return_value=out):
+            w.export_mapped.trigger()
+        with closing(load_workbook(out, read_only=True)) as book:
+            header, row = list(book.active.values)
+            self.assertEqual(header[:4], ("측정 대상", "측정 항목", "값", "단위"))
+            self.assertEqual(row[:4], ("Stream 1", "Pressure", 4.575, "barG"))
+            self.assertEqual(row[-1], kst)
+        w.filter.setCurrentText("전체 상태")
+        self.assertEqual(sum(not t.isHidden() for t in w.items.values()), 9)
+        w.tabs.setCurrentIndex(0)
+        self.assertEqual(w.filter.currentText(), "전체 상태")
+
+    def test_order_and_previous_template(self):
+        targets = ["Stream 1", "Stream 2", "Stream 2-1", "Stream 10"]
+        self.assertEqual(sorted(reversed(targets), key=gui.natural_key), targets)
+        path = self.path / "old.xlsx"
+        template(path, self.data, self.rules)
+        with closing(load_workbook(path)) as book:
+            sheet = book.active
+            self.assertEqual(tuple(c.value for c in sheet[1]), HEADERS)
+            self.assertFalse(sheet["D2"].protection.locked)
+            self.assertTrue(sheet["C2"].protection.locked)
+            for i, title in enumerate(OLD_HEADERS, 1):
+                sheet.cell(1, i).value = title
+            book.save(path)
+        self.assertEqual(read_template(path, self.data, {}), self.rules)
 
     def test_file_round_trip_and_status(self):
         path = self.path / "매핑.json"
@@ -344,9 +399,12 @@ class EditorTests(unittest.TestCase):
             w.alerts[name].click()
             self.assertEqual([k for k, row in w.items.items() if not row.isHidden()], [keys[i]])
         w.tabs.setCurrentIndex(1)
+        self.assertEqual(w.filter.currentText(), "매핑 완료")
+        self.assertIn("수신 정상 6 / 9", w.health.text())
+        w.alerts["이전 값"].click()
         file = self.path / "filtered.xlsx"
         with patch.object(w, "save_path", return_value=file):
-            w.filtered_button.click()
+            w.filtered_button.trigger()
         with closing(load_workbook(file)) as book:
             self.assertEqual(book.active.max_row, 2)
         w.close()

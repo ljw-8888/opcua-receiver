@@ -22,7 +22,7 @@ Translator가 수신기의 USDA를 읽어 전체 태그를 변환해 둔다. 같
 
 ```toml
 [dependencies]
-"hd.usda.translator" = { version = "0.5.0" }
+"hd.usda.translator" = { version = "0.5.1" }
 ```
 
 다음은 그래픽팀 화면에 이미 만들어 둔 설비별 라벨을 갱신하는 예다. `labels`에는 `("Stream 1", "Pressure")`처럼 대상과 항목을 키로, 해당 위치의 라벨을 값으로 넣는다.

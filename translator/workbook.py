@@ -2,21 +2,29 @@
 import hashlib
 import json
 import os
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
 from openpyxl.utils import get_column_letter
 
+if not getattr(sys, "frozen", False):
+    sys.path.append(str(Path(__file__).resolve().parents[1] / "exts/hd.opcua.receiver/hd_opcua_receiver"))
+
+from display_format import korea_time, natural_key
 from hd_usda_translator.mapping import make_exclusion, make_rule, signature, validate
 
-HEADERS = ("서버 경로", "원본 태그", "수신 단위", "대상", "측정 항목", "출력 단위", "설명",
+OLD_HEADERS = ("서버 경로", "원본 태그", "수신 단위", "대상", "측정 항목", "출력 단위", "설명",
            "자료형", "NodeId", "Namespace URI", "Endpoint", "원본 확인", "행 확인")
-RESULT = ("대상", "측정 항목", "값", "단위", "설명", "상태", "품질", "서버 경로", "원본 태그",
-          "원본값", "수신 단위", "NodeId", "Namespace URI", "Endpoint", "수신 시각 (UTC)")
+HEADERS = ("서버 경로 (원본)", "원본 태그", "수신 단위", "측정 대상 (입력)", "측정 항목 (입력)",
+           "출력 단위 (입력)", "설명 (선택)", *OLD_HEADERS[7:])
+DIVIDER = Side(style="medium", color="157258")
+RESULT = ("측정 대상", "측정 항목", "값", "단위", "설명", "상태", "품질", "서버 경로", "원본 태그",
+          "원본값", "수신 단위", "NodeId", "Namespace URI", "Endpoint", "수신 시각 (KST)")
 
 
 def create_sheet(title, headers, widths, editing=False):
@@ -53,6 +61,11 @@ def append(sheet, i, values, editing=False):
         cell.alignment = Alignment(vertical="center", wrap_text=col == 1 or "\n" in str(value))
         if editable:
             cell.number_format = "@"
+            cell.protection = Protection(locked=False)
+            if col == 4:
+                cell.border = Border(left=DIVIDER)
+            elif col == 7:
+                cell.border = Border(right=DIVIDER)
     sheet.row_dimensions[i].height = 34 if editing or any("\n" in str(v) for v in values) else 22
 
 
@@ -112,7 +125,8 @@ def original_matches(key, sample, cols):
 
 
 def template(path, snapshot, rules):
-    book, sheet = create_sheet("태그 매핑", HEADERS, (51, 25, 15, 22, 23, 15, 28, 15, 32, 36, 44, 14, 14), True)
+    book, sheet = create_sheet("태그 매핑", HEADERS, (45, 27, 16, 25, 25, 23, 28, 15, 32, 36, 44, 14, 14), True)
+    sheet["A1"].comment = Comment("녹색 D~G열만 편집하세요. 원본 정보는 불러올 때 태그 확인에 사용합니다.", "USDA Translator")
     for col, text in zip("DEFG", (
         "예시  Stream 1, Tank 1. 제외하려면 대상에 ‘제외’만 입력하고 측정 항목과 출력 단위는 비우세요.",
         "예시  Pressure, Temperature, Level. 비워 둔 행은 기존 매핑을 유지합니다.",
@@ -121,7 +135,9 @@ def template(path, snapshot, rules):
         sheet[col + "1"].comment = Comment(text, "USDA Translator")
     sheet.column_dimensions["L"].hidden = True
     sheet.column_dimensions["M"].hidden = True
-    for i, (key, sample) in enumerate(sorted(snapshot.tags.items()), 2):
+    ordered = sorted(snapshot.tags.items(), key=lambda pair: (natural_key(pair[1].path_text),
+                                                            natural_key(pair[1].display_name), pair[0]))
+    for i, (key, sample) in enumerate(ordered, 2):
         src = original(key, sample)
         rule = rules.get(key)
         fields = ("",) * 4
@@ -148,12 +164,12 @@ def inspect_template(path, snapshot, rules):
     entries, issues, seen, lines = report.entries, [], set(), {}
     try:
         if "태그 매핑" not in book.sheetnames:
-            raise ValueError("Translator에서 ‘편집용 Excel 내보내기’로 만든 태그 매핑 파일을 선택하세요.")
+            raise ValueError("Translator에서 ‘매핑표 내보내기’로 만든 태그 매핑 파일을 선택하세요.")
         sheet = book["태그 매핑"]
         rows = sheet.iter_rows(max_col=len(HEADERS))
         header = tuple(c.value for c in next(rows, ()))
-        legacy = header == HEADERS[:-1] + (None,)
-        if header != HEADERS and not legacy:
+        legacy = header == OLD_HEADERS[:-1] + (None,)
+        if header not in (HEADERS, OLD_HEADERS) and not legacy:
             raise ValueError("열 이름과 순서를 원래 양식대로 유지하세요.")
         for line, cells in enumerate(rows, 2):
             if any(c.data_type == "f" for c in cells):
@@ -229,5 +245,5 @@ def export_results(path, snapshot, rules, rows):
         append(sheet, i, (m.target, m.quantity if m.target else "", m.value, "단위 없음" if rule and rule.unitless else m.unit,
                           rule.description if rule else "",
                           m.status, s.quality, s.path_text, s.server_name or s.display_name, s.value,
-                          s.unit, key[2], key[1], key[0], s.received_at))
+                          s.unit, key[2], key[1], key[0], korea_time(s.received_at)))
     finish(book, sheet, path)
