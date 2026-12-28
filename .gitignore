@@ -35,6 +35,7 @@
 !/translator/workbook.py
 !/translator/definitions.py
 !/translator/definition_dialog.py
+!/translator/definition_columns.py
 !/translator/test-server/
 !/translator/translator.spec
 !/translator/translator.ico

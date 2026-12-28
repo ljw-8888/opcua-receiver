@@ -183,6 +183,7 @@ class Translator(QWidget):
         self.source = None
         self.receiving = {}
         self.mode = 0
+        self.show_uri = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 13, 18, 13)
         layout.setSpacing(7)
@@ -693,6 +694,10 @@ class Translator(QWidget):
         shape = {key: (signature(s), s.display_name, s.server_name, s.path_text) for key, s in snapshot.tags.items()}
         if shape != self.layout_key:
             self.layout_key = shape
+            multiple = len({k[1] for k in shape}) > 1
+            if multiple != self.show_uri:
+                self.show_uri = multiple
+                self.configure_table()
             self.rebuild()
         else:
             self.update_rows()
@@ -714,24 +719,36 @@ class Translator(QWidget):
             widget.setVisible(not index)
         self.result_button.setVisible(bool(index))
         self.filtered_button.setVisible(False)
-        if index:
-            self.columns.configure("results_kst", (158, 140, 110, 77, 85, 105, 158, 183, 135),
-                                   (4, 2, 1, 1, 1, 2, 3, 4, 1), (0, 1, 2, 3, 4, 8, 7, 6, 5),
-                                   compact=(142, 137, 102, 68, 77, 83, 105, 123, 129))
-            headers = ["측정 대상", "측정 항목", "값", "단위", "상태", "설명", "서버 경로", "원본 태그", "수신 시각 (KST)"]
-        else:
-            self.columns.configure("mapping_id", (194, 110, 137, 102, 132, 135, 88, 104, 91),
-                                   (4, 2, 3, 1, 2, 2, 1, 1, 1), (1, 0, 2, 3, 8, 4, 5, 6, 7),
-                                   compact=(150, 88, 112, 92, 103, 109, 78, 90, 80))
-            headers = ["서버 경로", "원본 태그", "NodeId", "수신값", "측정 대상", "측정 항목",
-                       "출력 단위", "매핑 상태", "원본 단위"]
-        self.table.setHeaderLabels(headers)
+        self.configure_table()
         if self.snapshot:
             self.update_rows()
             self.edit_row()
             self.message("")
         self.controls()
 
+    def configure_table(self):
+        if self.mode:
+            key = "results_kst"
+            layout = ((158, 140, 110, 77, 85, 105, 158, 183, 135),
+                      (4, 2, 1, 1, 1, 2, 3, 4, 1), (0, 1, 2, 3, 4, 8, 7, 6, 5),
+                      (142, 137, 102, 68, 77, 83, 105, 123, 129))
+            headers = ["측정 대상", "측정 항목", "값", "단위", "상태", "설명", "서버 경로", "원본 태그", "수신 시각 (KST)"]
+        else:
+            key = "mapping_id"
+            layout = ((194, 110, 137, 102, 132, 135, 88, 104, 91),
+                      (4, 2, 3, 1, 2, 2, 1, 1, 1), (1, 0, 2, 3, 8, 4, 5, 6, 7),
+                      (150, 88, 112, 92, 103, 109, 78, 90, 80))
+            headers = ["서버 경로", "원본 태그", "NodeId", "수신값", "측정 대상", "측정 항목",
+                       "출력 단위", "매핑 상태", "원본 단위"]
+        widths, weights, order, compact = layout
+        if self.show_uri:
+            key += "_uri"
+            headers.append("Namespace URI")
+            after = 7 if self.mode else 3
+            order = (*order[:after], len(widths), *order[after:])
+            widths, weights, compact = (*widths, 180), (*weights, 3), (*compact, 148)
+        self.columns.configure(key, widths, weights, order, compact)
+        self.table.setHeaderLabels(headers)
     def rebuild(self):
         old_key = self.current
         was_unitless = self.unitless.isChecked()
@@ -830,6 +847,8 @@ class Translator(QWidget):
                 values = (location(s), code, key[2], self.precision.display(s.value), m.target,
                           m.quantity if m.target else "", output_unit, state if m.status in ISSUES else category,
                           s.unit or (rule.input_unit if rule else "") or "미제공")
+            if self.show_uri:
+                values += (key[1],)
             for col, text in enumerate(values):
                 if item.text(col) != text:
                     item.setText(col, text)

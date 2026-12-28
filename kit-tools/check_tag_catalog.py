@@ -100,6 +100,17 @@ def check_final_write(directory, endpoint, rows):
         replace_file(src, dest)
 
     with patch("latest_usda.os.replace", side_effect=busy_once):
+        writer.save(endpoint, "Connected", True, rows)
+    assert attempts == 2 and watch.read().publishing
+    with patch("latest_usda.os.replace", side_effect=PermissionError("busy")) as locked:
+        try:
+            writer.save(endpoint, "Connected", True, rows)
+        except PermissionError:
+            assert locked.call_count == 4 and watch.read().publishing and not writer.marker.exists()
+        else:
+            raise AssertionError("Live writer reported success for a locked file")
+    attempts = 0
+    with patch("latest_usda.os.replace", side_effect=busy_once):
         writer.save(endpoint, "Connected", False, rows)
     assert attempts == 2 and not watch.read().publishing and not writer.marker.exists()
     writer.save(endpoint, "Connected", True, rows)
@@ -116,6 +127,19 @@ def check_final_write(directory, endpoint, rows):
     assert watch.read().publishing and not writer.marker.exists()
     writer.marker.write_bytes(marker)
     assert watch.read().publishing  # A marker from an older publication must not stop this one.
+
+    def replaced_by_another_writer(src, dest):
+        dest.write_bytes(b"external update")
+        raise PermissionError("busy")
+
+    with patch("latest_usda.os.replace", side_effect=replaced_by_another_writer) as swap:
+        try:
+            writer.save(endpoint, "Connected", True, rows)
+        except OSError as exc:
+            assert "changed during publication" in str(exc)
+            assert swap.call_count == 1 and path.read_bytes() == b"external update"
+        else:
+            raise AssertionError("Concurrent update was lost")
 
 
 async def exercise(directory, count):

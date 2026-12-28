@@ -261,13 +261,14 @@ class Panel(QWidget):
         menu = QMenu(self.actions)
         self.export_action = menu.addAction("원본 태그 목록을 Excel로 내보내기…")
         self.save_action = menu.addAction("수신할 태그 목록 저장…")
-        self.load_action = menu.addAction("수신할 태그 목록 불러오기…")
+        self.load_action = menu.addAction("수신할 태그 목록 불러오기 (JSON)…")
         for action, operation in ((self.export_action, "export"), (self.save_action, "save"), (self.load_action, "load")):
             action.triggered.connect(lambda checked=False, op=operation: self.choose_list_file(op))
         self.actions.setMenu(menu)
         line.addWidget(self.actions)
         self.tree.setColumnCount(7)
-        self.tree.setHeaderLabels(["태그", "NodeId", "수신값", "단위", "품질", "수신 시각 (KST)", "서버 경로"])
+        self.tag_headers = ["태그", "NodeId", "수신값", "단위", "품질", "수신 시각 (KST)", "서버 경로"]
+        self.tree.setHeaderLabels(self.tag_headers)
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
         self.tree.setRootIsDecorated(False)
@@ -291,7 +292,7 @@ class Panel(QWidget):
         self.chosen_view.clicked.connect(self.show_chosen)
         self.all_view = QPushButton("조회한 태그 (0)")
         self.all_view.setObjectName("allView")
-        self.all_view.setToolTip("이번 연결에서 조회한 모든 태그를 표시합니다.")
+        self.all_view.setToolTip("이번 연결에서 조회한 모든 태그입니다. 서버 관리 항목도 포함될 수 있습니다.")
         self.all_view.setCheckable(True)
         self.all_view.clicked.connect(self.show_all)
         sidebar.addWidget(self.chosen_view)
@@ -306,8 +307,7 @@ class Panel(QWidget):
         self.precision = PrecisionBox(self.columns.settings, 7)
         line.insertWidget(line.indexOf(self.scope) + 1, self.precision)
         self.precision.currentIndexChanged.connect(self.sync_tree)
-        self.columns.configure("tags_path", (130, 130, 108, 72, 76, 135, 175),
-                               (2, 3, 1, 1, 1, 1, 4), (0, 6, 1, 2, 3, 4, 5))
+        self.configure_tags(False)
         group = QGroupBox("수신값 저장")
         receive.addWidget(group)
         file_box = QVBoxLayout(group)
@@ -475,9 +475,10 @@ class Panel(QWidget):
         catalog = self.receiver.catalog
         count = len(catalog.keys) if catalog else 0
         self.all_view.setText(f"조회한 태그 ({count:,})")
-        scope = "검색 결과" if self.search.text().strip() else "표시"
-        self.scope.setText(f"조회 {count:,}  ·  {scope} {len(displayed):,}  ·  선택 {len(self.chosen):,}" if connected else "")
-        self.controls["select_visible"].setToolTip(f"현재 보이는 태그 {len(displayed):,}개를 선택합니다.")
+        scope = "검색 결과" if self.search.text().strip() else "현재 목록"
+        self.scope.setToolTip("수신 선택은 다른 설비나 검색으로 가린 태그도 포함합니다.")
+        self.scope.setText(f"{scope} {len(displayed):,}개  |  수신 선택 {len(self.chosen):,}개" if connected else "")
+        self.controls["select_visible"].setToolTip(f"현재 보이는 {len(displayed):,}개를 선택합니다. 다른 목록의 선택은 유지됩니다.")
         self.controls["deselect_visible"].setToolTip("현재 보이는 태그만 선택 해제합니다.")
         self.controls["start"].setText("저장 재개" if receiving and not saving else
                                        f"{len(self.chosen):,}개 수신·저장 시작" if self.chosen else "수신·저장 시작")
@@ -490,7 +491,7 @@ class Panel(QWidget):
         self.scan_button.setEnabled(connected and (self.recursive or (not self.busy and self.groups.currentItem() is not None)))
         self.scan_button.setText("조회 중지" if self.recursive else "하위 태그 조회")
         self.actions.setEnabled(connected and not self.busy)
-        self.export_action.setText(f"{scope if scope == '검색 결과' else '현재 목록'} {len(displayed):,}개 내보내기 (Excel)…")
+        self.export_action.setText(f"{scope} {len(displayed):,}개 내보내기 (Excel)…")
         self.save_action.setText(f"선택한 태그 {len(self.chosen):,}개 저장 (JSON)…")
         self.export_action.setEnabled(bool(displayed))
         self.save_action.setEnabled(bool(self.chosen))
@@ -718,6 +719,18 @@ class Panel(QWidget):
             menu.exec(self.tree.viewport().mapToGlobal(pos))
             menu.deleteLater()
 
+    def configure_tags(self, multiple):
+        self.show_uri = multiple
+        # Keep the user's width settings separate for the two column layouts.
+        if multiple:
+            self.columns.configure("tags_uri", (92, 105, 88, 66, 65, 134, 142, 157),
+                                   (2, 2, 1, 1, 1, 1, 3, 3), (0, 6, 1, 7, 2, 3, 4, 5))
+            self.tree.setHeaderLabels([*self.tag_headers, "Namespace URI"])
+        else:
+            self.columns.configure("tags_path", (130, 130, 108, 72, 76, 135, 175),
+                                   (2, 3, 1, 1, 1, 1, 4), (0, 6, 1, 2, 3, 4, 5))
+            self.tree.setHeaderLabels(self.tag_headers)
+
     def update_rows(self):
         managing = self.tabs.currentIndex() == 2
         visible = self.chosen if managing else self.visible_keys
@@ -726,6 +739,9 @@ class Panel(QWidget):
         catalog = self.receiver.catalog
         parent = (catalog.info.get(group.data(0, Qt.ItemDataRole.UserRole))
                   if group and catalog and not managing else None)
+        multiple = len({t["namespace_uri"] for t in self.receiver.tags if t["identifier"] in visible}) > 1
+        if multiple != self.show_uri:
+            self.configure_tags(multiple)
         reorder = False
         checkable = not self.receiver.selected and self.receiver.state == "Connected" and not self.busy
         for tag in self.receiver.tags:
@@ -764,6 +780,9 @@ class Panel(QWidget):
             flag = Qt.ItemFlag.ItemIsUserCheckable
             if bool(item.flags() & flag) != checkable:
                 item.setFlags(item.flags() | flag if checkable else item.flags() & ~flag)
+            if multiple:
+                values += (tag["namespace_uri"],)
+                item.setToolTip(7, tag["namespace_uri"])
             item.setToolTip(1, tag["namespace_uri"] + "\n" + tag["node_id"])
             item.setToolTip(2, str(value) if shown else "")
             item.setToolTip(3, (f"직접 입력한 단위  {unit}" if requested and not source else unit) or "단위 미제공")
@@ -1155,6 +1174,13 @@ class Panel(QWidget):
         try:
             with FileLock(str(path) + ".lock", timeout=0):
                 loop = asyncio.get_running_loop()
+                # Subscriptions resolve data types asynchronously. Avoid publishing an
+                # empty first layout while keeping slow or failed tags diagnosable.
+                first_limit = loop.time() + 2.0
+                while (usda and not self._stopping and self.receiver.state == "Connected"
+                       and not self.receiver.selected.issubset(self.receiver.samples)
+                       and loop.time() < first_limit):
+                    await asyncio.sleep(.04)
                 deadline = loop.time()
                 while True:
                     self._wake_writer.clear()

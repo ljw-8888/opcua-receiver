@@ -1,7 +1,7 @@
 """Compare a supplier's worksheet to one receiver snapshot without guessing tag meanings."""
 from collections import Counter, defaultdict
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
 
@@ -13,13 +13,13 @@ from hd_usda_translator.measurements import current_reading
 
 COLUMNS = {
     "node": ("NodeId", "태그주소", "노드아이디", "노드 ID", "identifier"),
-    "uri": ("Namespace URI", "네임스페이스URI", "nsuri"),
+    "uri": ("Namespace URI", "네임스페이스URI", "nsuri", "URI", "공통 URI"),
     "path": ("서버 경로", "전체 경로", "경로", "BrowsePath", "Path", "서버 경로 (원본)"),
-    "code": ("태그 코드", "원본 태그", "태그명", "태그", "BrowseName", "Tag", "TagCode"),
+    "code": ("태그 코드", "원본 태그", "태그명", "태그", "BrowseName", "Tag", "TagCode", "Tag Name", "태그 명칭"),
     "dtype": ("자료형", "데이터 형식", "DataType"),
     "target": ("측정 대상", "설비 및 배관", "설비명", "대상", "설비", "target", "asset"),
-    "quantity": ("측정 항목", "측정값 종류", "항목", "Quantity", "metric"),
-    "unit": ("원본 단위", "수신 단위", "단위", "Unit", "서버 단위", "EngineeringUnit"),
+    "quantity": ("측정 항목", "측정값 종류", "항목", "Quantity", "metric", "measurement"),
+    "unit": ("원본 단위", "수신 단위", "단위", "Unit", "서버 단위", "EngineeringUnit", "source unit", "EU"),
     "desc": ("설명", "비고", "계통", "Description"),
 }
 # These are presentation choices only. Identity always comes from the USDA.
@@ -55,6 +55,8 @@ def read_sheets(path):
             if sheet.sheet_state != "visible":
                 continue
             rows = []
+            if (sheet.max_column or 0) > 512 or (sheet.max_row or 0) > 100000:
+                raise ValueError(f"{sheet.title}의 사용 범위를 줄여 주세요. 최대 10만 행, 512열입니다.")
             for row in sheet.iter_rows():
                 if len(rows) >= 100000 or len(row) > 512:
                     raise ValueError(f"{sheet.title}의 사용 범위를 줄여 주세요. 최대 10만 행, 512열입니다.")
@@ -79,9 +81,62 @@ def best_header(rows):
     return max(range(min(len(rows), 30)), key=lambda i: len(guess(rows[i])))
 
 
-def path_parts(text):
-    parts = tuple(x.strip() for x in re.split(r"[/›→>\\]", text) if x.strip())
-    return parts[1:] if parts and parts[0].lower() == "objects" else parts
+def path_parts(text, separator=""):
+    if separator is None:
+        return trim_root([text])
+    segments = text.split(separator) if separator else re.split(r"[/›→>\\]", text)
+    return trim_root(segments)
+
+
+def trim_root(segments):
+    parts = tuple(x.strip() for x in segments if x.strip())
+    return parts[1:] if parts and parts[0].casefold() == "objects" else parts
+
+
+def guess_levels(headers):
+    labels = {"area", "system", "equipment", "plant", "line", "unitcode", "site", "zone",
+              "구역", "영역", "공정", "설비코드", "장비코드", "시스템", "설비", "계통코드"}
+    return tuple(i for i, name in enumerate(headers) if norm(name) in labels
+                 or re.fullmatch(r"(?:level|경로|계층|depth)\d+", norm(name)))
+
+
+@dataclass
+class SheetPlan:
+    name: str
+    rows: list
+    header: int
+    columns: dict
+    common_uri: str = ""
+    levels: tuple = ()
+    separator: str | None = ""
+
+    def validate(self):
+        c = self.columns
+        for required in ("target", "quantity"):
+            if required not in c:
+                raise ValueError(f"{COLUMNS[required][0]} 열을 지정하세요.")
+        if not self.levels and not c.keys() & {"node", "path", "code"}:
+            raise ValueError("NodeId, 서버 경로, 태그 코드 중 한 가지는 지정하세요.")
+        indices = [*c.values(), *self.levels]
+        if len(set(indices)) != len(indices):
+            raise ValueError("같은 열을 중복 지정했습니다. 경로에 태그 코드가 포함되면 태그 코드 열은 비워 두세요.")
+        if self.levels and "path" in c:
+            raise ValueError("경로는 한 열 또는 계층별 열 중 하나로 지정하세요.")
+
+    def entries(self):
+        for line, row in enumerate(self.rows[self.header+1:], self.header+2):
+            def cell(i):
+                return row[i] if i < len(row) else ""
+
+            v = {k: cell(i) for k, i in self.columns.items()}
+            levels = tuple(cell(i) for i in self.levels)
+            if not any(v.values()) and not any(levels):
+                continue
+            if levels:
+                v["path"] = " › ".join(x for x in levels if x)
+            v.setdefault("uri", self.common_uri.strip())
+            parts = trim_root(levels) if levels else path_parts(v.get("path", ""), self.separator)
+            yield line, v, parts, any(x.startswith("=") for x in (*v.values(), *levels))
 
 
 def identities(sample):
@@ -100,6 +155,14 @@ class Match:
     path: str = ""
     node: str = ""
     candidate: bool = False
+    sheet: str = ""
+    values: dict = field(default_factory=dict)
+    manual: bool = False
+    choices: tuple = ()
+
+    @property
+    def row_id(self):
+        return self.sheet, self.line
 
 
 def percent_preview(sample, source, output):
@@ -125,62 +188,93 @@ def difference(rule, reference, sample):
 
 
 def compare(snapshot, existing, rows, header, columns, common_uri="", english=True, percent=False):
-    for required in ("target", "quantity"):
-        if required not in columns:
-            raise ValueError(f"{COLUMNS[required][0]} 열을 지정하세요.")
-    if "node" not in columns and "path" not in columns:
-        raise ValueError("NodeId 또는 전체 경로 열이 필요합니다.")
-    if len(set(columns.values())) != len(columns):
-        raise ValueError("같은 열을 중복 지정했습니다.")
-    by_path, by_node = defaultdict(set), defaultdict(set)
+    plan = SheetPlan("", rows, header, columns, common_uri)
+    return compare_many(snapshot, existing, [plan], english, percent)
+
+
+def compare_many(snapshot, existing, plans, english=True, percent=False, overrides=None):
+    """Check identity per sheet, then check collisions across the entire selection."""
+    by_path, by_node, by_code = defaultdict(set), defaultdict(set), defaultdict(set)
     for key, sample in snapshot.tags.items():
         by_node[key[2]].add(key)
+        for name in (sample.browse_name, sample.server_name, sample.display_name):
+            if name:
+                by_code[name].add(key)
         for route in identities(sample):
             by_path[route].add(key)
     matches, seen = [], set()
-    for line, row in enumerate(rows[header + 1:], header + 2):
-        values = {k: row[i] if i < len(row) else "" for k, i in columns.items()}
-        if not any(values.values()):
-            continue
+    overrides = overrides or {}
+    for plan in plans:
+        try:
+            plan.validate()
+        except ValueError as exc:
+            raise ValueError(f"{plan.name}  ·  {exc}") from exc
+    entries = ((plan.name, *data) for plan in plans for data in plan.entries())
+    for sheet, line, values, parts, formula in entries:
         node, code = values.get("node", ""), values.get("code", "")
-        rawpath = values.get("path", "")
-        uri = values.get("uri", "") if "uri" in columns else common_uri.strip()
-        result = Match(line, "확인 필요", "", path=rawpath, node=node or code)
+        rawpath, uri = values.get("path", ""), values["uri"]
+        result = Match(line, "확인 필요", "", path=rawpath, node=node, sheet=sheet, values=values)
         matches.append(result)
-        if any(v.startswith("=") for v in values.values()):
+        if formula:
             result.reason = "수식 대신 확인된 값을 입력하세요."
             continue
-        parts = path_parts(rawpath)
+        # ns=2 is a session index, not a stable namespace identifier.
+        if node.startswith("ns="):
+            result.reason = "ns 번호는 서버마다 다릅니다. Namespace URI와 식별자(i=…, s=…)를 나눠 입력하세요."
+            continue
         if code and parts and parts[-1] != code:
             parts += (code,)
         if node:
             options = by_node.get(node, set())
-        elif rawpath and parts:
+        elif parts:
             options = by_path.get(parts, set())
+        elif code:
+            options = by_code.get(code, set())
         else:
-            result.reason = "주소와 경로가 비어 있습니다."
+            result.reason = "NodeId, 경로, 태그 코드가 비어 있습니다."
             continue
         if uri:
             options = {k for k in options if k[1] == uri}
         if not options:
-            result.category, result.reason = "정의서만", "수신 목록에 주소가 없습니다."
+            if not node and parts and code and by_code.get(code):
+                result.reason = "태그 코드는 있지만 경로나 URI가 다릅니다. 경로 열과 구분 기호를 확인하세요."
+            else:
+                result.category, result.reason = "정의서만", "수신 목록에 주소가 없습니다."
             continue
-        if len(options) != 1:
-            result.reason = "주소가 여러 개입니다. Namespace URI와 NodeId를 지정하세요."
+        if len(options) > 1 and node and parts:
+            options = {k for k in options if any(parts == route or (not code and parts == route[:-1])
+                       for route in identities(snapshot.tags[k]))}
+        if not node or not uri:
+            result.choices = tuple(sorted(k for k in options if not code or k in by_code[code]))
+        if result.row_id in overrides:
+            key = overrides[result.row_id]
+            if key not in options:
+                result.reason = "선택한 수신 태그가 정의서와 다릅니다."
+                continue
+            result.manual = True
+            result.choices = ()
+        elif len(options) != 1:
+            result.reason = ("경로가 다릅니다." if not options else
+                             "같은 식별자 또는 코드가 여러 개입니다. 수신 태그를 선택하세요.")
             continue
-        key, = options
+        else:
+            key, = options
         seen.add(key)
         sample = snapshot.tags[key]
         result.key, result.node = key, key[2]
         result.path = sample.path_text or rawpath
-        if code and code not in {sample.browse_name, sample.server_name, sample.display_name}:
+        if code and key not in by_code[code]:
             result.reason = f"태그 코드 불일치 · 정의서 {code} / 수신 {sample.browse_name}"
             continue
         if rawpath and not any(parts == route or (not code and parts == route[:-1])
                                for route in identities(sample)):
+            result.choices = ()
             result.reason = f"경로 불일치 · 정의서 {rawpath}"
             continue
         dtype = values.get("dtype", "")
+        if dtype and not sample.data_type:
+            result.reason = "수신 자료형이 없습니다. 첫 수신 후 다시 대조하세요."
+            continue
         if dtype and dtype.casefold() != sample.data_type.casefold():
             result.reason = f"자료형 불일치 · 정의서 {dtype} / 수신 {sample.data_type}"
             continue
@@ -198,8 +292,11 @@ def compare(snapshot, existing, rows, header, columns, common_uri="", english=Tr
         except ValueError as exc:
             result.reason = str(exc)
             continue
+        if not (node or parts or result.manual):
+            result.reason = "태그 코드만 있습니다. 수신 태그를 선택하세요."
+            continue
         result.rule = rule
-        result.candidate = not node or not uri
+        result.candidate = not result.manual and (not node or not uri)
         previous = existing.get(key)
         changes = []
         if previous:
@@ -218,9 +315,14 @@ def compare(snapshot, existing, rows, header, columns, common_uri="", english=Tr
             if result.candidate:
                 result.reason += " · 주소 확인 필요"
         elif result.candidate:
-            result.category, result.reason = "후보", "전체 경로로 대조" if not node else "Namespace URI 미지정"
+            result.category = "후보"
+            result.reason = "Namespace URI 미지정" if node else ("경로로 대조" if parts else "태그 코드만 일치")
+        elif result.manual:
+            result.category, result.reason = "직접 지정", "사용자가 수신 태그를 지정했습니다."
         else:
-            result.category, result.reason = "일치", "주소 및 원본 정보 확인"
+            result.category, result.reason = "일치", "태그 주소 일치"
+        if not sample.unit.strip():
+            result.reason += f" · 수신 단위 없음, 정의서 단위 {source} 사용"
     addresses = Counter(m.key for m in matches if m.key)
     outputs = Counter(m.rule.output for m in matches if m.rule)
     for m in matches:
@@ -228,14 +330,14 @@ def compare(snapshot, existing, rows, header, columns, common_uri="", english=Tr
             m.category, m.reason, m.rule = "중복", "같은 주소가 정의서에 두 번 이상 있습니다.", None
         elif m.rule and outputs[m.rule.output] > 1:
             m.category, m.reason, m.rule = "중복", "측정 대상과 항목이 중복됩니다.", None
-    for key in snapshot.tags.keys() - seen:
+    for key in sorted(snapshot.tags.keys() - seen):
         matches.append(Match(0, "수신만", "정의서에 대응하는 행이 없습니다.", key,
                             path=snapshot.tags[key].path_text, node=key[2]))
-    return sorted(matches, key=lambda m: (m.line or 10**9, m.node))
+    return matches
 
 
 def merge_checked(snapshot, existing, matches, accept_changes=False, accept_candidates=False):
-    accepted = {"일치"}
+    accepted = {"일치", "직접 지정"}
     if accept_changes:
         accepted.add("매핑 다름")
     if accept_candidates:

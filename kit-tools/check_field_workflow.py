@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from openpyxl import load_workbook
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import QSettings, QTimer, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,6 +131,16 @@ async def test(endpoint, book, out):
     p, runner = await connect(endpoint)
     try:
         root = p.groups.topLevelItem(0)
+        p.groups.setCurrentItem(root)
+        click(p.scan_button)
+        await asyncio.sleep(.2)
+        async with asyncio.timeout(90):
+            while p.busy:
+                await asyncio.sleep(.1)
+        total = len(p.displayed_keys())
+        print("Objects", p.all_view.text(), p.scope.text())
+        assert total >= len(rows)
+        root = p.groups.topLevelItem(0)
         item = next(root.child(i) for i in range(root.childCount()) if root.child(i).text(0) == branch)
         p.groups.setCurrentItem(item)
         await asyncio.sleep(.3)
@@ -139,8 +149,9 @@ async def test(endpoint, book, out):
         await asyncio.sleep(.2)
         await until(lambda: not p.busy)
         print("Browse", p.scope.text(), p.note.text())
-        if len(p.displayed_keys()) != len(rows):
-            click(p.all_view)
+        assert f"({total:,})" in p.all_view.text()
+        assert p.scope.text().startswith(f"현재 목록 {len(rows)}개")
+        capture(p, pictures / "branch.png")
         assert len(p.displayed_keys()) == len(rows)
         for text, count in tests.items():
             p.search.setText(text)
@@ -181,22 +192,24 @@ async def test(endpoint, book, out):
         p.search.clear()
 
         def confirm(d):
-            print("Definition", d.sheet.currentText(), d.summary.text())
-            assert d.common.currentText() == uri
-            assert d.sheet.currentText() == "태그 정의"
-            # Ensure sheet and column changes invalidate the last preview.
-            d.sheet.setCurrentText("접속 및 단위")
+            form = d.form
+            assert form.common.currentText() == uri
+            assert form.sheet.currentItem().text() == "태그 정의"
+            form.sheet.setCurrentRow(1)
             assert not d.apply.isEnabled()
-            d.sheet.setCurrentText("태그 정의")
-            old_index = d.columns["node"].currentIndex()
-            d.columns["node"].setCurrentIndex(0)
+            form.sheet.setCurrentRow(0)
+            capture(d, pictures / "columns.png")
+            node = form.columns["node"]
+            old_index = node.currentIndex()
+            node.setCurrentIndex(0)
             assert not d.apply.isEnabled()
             click(d.run)
             assert not d.apply.isEnabled() and all(m.category == "후보" for m in d.matches)
-            d.columns["node"].setCurrentIndex(old_index)
+            click(d.back)
+            node.setCurrentIndex(old_index)
+            click(d.percent)
             click(d.run)
             assert d.apply.isEnabled()
-            click(d.percent)
             print("Percent", d.summary.text(), d.apply.text())
             assert Counter(m.category for m in d.matches) == {"일치": len(rows)}, [
                 (m.line, m.reason) for m in d.matches if m.category != "일치"][:3]
@@ -228,6 +241,25 @@ async def test(endpoint, book, out):
         await until(lambda: editor.snapshot and editor.status == "Live")
         assert not editor.rules and len(editor.rows) == len(rows)
         print("USDA", Counter(m.status for m in editor.rows.values()))
+        split = book.with_name("계층별_태그_정의서.xlsx")
+        if split.exists():
+            def check_split(d):
+                f = d.form
+                for i in range(f.sheet.count()):
+                    f.sheet.item(i).setCheckState(Qt.CheckState.Checked)
+                f.sheet.setCurrentRow(1)
+                assert f.header.value() == 3 and f.path_type.currentIndex() == f.mode.currentIndex() == 1
+                capture(d, pictures / "split.png")
+                click(d.percent)
+                click(d.run)
+                print("Multi-sheet", d.summary.text(), f.note.text())
+                assert d.accept_count == len(rows) and all(m.category == "일치" for m in d.matches)
+                capture(d, pictures / "joined.png")
+                click(d.apply)
+            open_file(editor.definition_button, split, check_split)
+            verify()
+            click(editor.undo_button)
+            assert not editor.rules
         open_file(editor.definition_button, book, confirm)
         if not editor.rules:
             print([label.text() for label in editor.findChildren(QLabel) if label.isVisible()])
@@ -253,15 +285,19 @@ async def test(endpoint, book, out):
         last = verify()
         before = dict(editor.rows)
         # Measure the publication interval, not the age of a constant tag.
-        writes, intervals = [], []
+        writes, intervals, failures = [], [], []
 
         def advanced():
+            status = p.save_status.text()
+            if "실패" in status and (not failures or failures[-1] != status):
+                failures.append(status)
+                print("Writer", status)
             modified = path.stat().st_mtime_ns
             if not writes or writes[-1] != modified:
                 writes.append(modified)
             return editor.snapshot and editor.snapshot.published_at > last
 
-        for _ in range(12):
+        for _ in range(30):
             await until(advanced)
             previous, last = last, verify()
             intervals.append(round((last - previous).total_seconds(), 3))
@@ -269,7 +305,7 @@ async def test(endpoint, book, out):
             print("Update", last, len(changed), "changed", Counter(m.status for m in editor.rows.values()))
         print("USDA file changes (s)", [round((b-a) / 1e9, 3) for a, b in zip(writes, writes[1:])])
         print("Observed publish intervals (s)", intervals)
-        assert changed
+        assert changed and not failures, failures
         editor.search.setText("R042 X17")
         await asyncio.sleep(.15)
         capture(editor, pictures / "branches.png")

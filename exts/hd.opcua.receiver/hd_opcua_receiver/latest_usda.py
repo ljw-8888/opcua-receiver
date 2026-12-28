@@ -124,9 +124,9 @@ class UsdaOutput:
         self.marker = Path(str(path) + ".opcua-stop")
 
     def _replace(self, pending, original, publishing):
-        # A reader can briefly prevent ReplaceFile on Windows. Keep the writer
-        # lock while retrying the final publication, not the UI thread.
-        delays = (0,) if publishing else (0, 0.05, 0.15, 0.3, 0.5)
+        # A Windows reader can briefly hold the destination open. Retry the same
+        # snapshot within the current period, checking ownership on every attempt.
+        delays = (0, 0.01, 0.03, 0.06) if publishing else (0, 0.05, 0.15, 0.3, 0.5)
         for index, delay in enumerate(delays):
             if delay:
                 time.sleep(delay)
@@ -135,7 +135,9 @@ class UsdaOutput:
             try:
                 os.replace(pending, self.path)
                 return
-            except OSError:
+            except OSError as exc:
+                if publishing and not (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (32, 33)):
+                    raise
                 if index == len(delays) - 1:
                     raise
 

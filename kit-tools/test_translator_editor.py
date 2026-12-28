@@ -17,7 +17,8 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 import gui
-from definitions import common_namespace, compare, guess, merge_checked, percent_preview
+from definition_columns import Layout
+from definitions import SheetPlan, common_namespace, compare, compare_many, guess, merge_checked, path_parts, percent_preview
 from hd_usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
 from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
@@ -75,6 +76,69 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(new[self.key], exact.rule)
         self.assertEqual(other[self.key].target, "Stream 2")
+
+    def test_paths_custom_separators_and_typed_levels(self):
+        snap = replace(self.data, tags={self.key: self.sample})
+        route = [n.browse_name for n in self.sample.paths[0]]
+        for sep in ("/", "›", "→", ">", "\\", ".", "|"):
+            with self.subTest(separator=sep):
+                headers = ("Path", "NodeId", "Target", "Quantity", "Unit")
+                row = (sep.join(route), self.key[2], "Pipe", "Pressure", "barG")
+                plan = SheetPlan("원본", [headers, row], 0, guess(headers), self.key[1],
+                                 separator=sep if sep in ".|" else "")
+                match, = compare_many(snap, {}, [plan])
+                self.assertEqual(match.category, "일치", match.reason)
+        self.assertEqual(path_parts("Objects / A.01 / B|01"), ("A.01", "B|01"))
+        self.assertEqual(path_parts("A/01", None), ("A/01",))
+        # Individual hierarchy cells may contain the same punctuation as a path delimiter.
+        plan = SheetPlan("S", [(), ("X", "A/02", "B.01", "Stream", "Pressure")], 0,
+                         {"quantity": 4, "target": 3, "code": 0}, levels=(2, 1))
+        self.assertEqual(next(plan.entries())[2], ("B.01", "A/02"))
+        with self.assertRaises(ValueError):
+            replace(plan, levels=(2, 0)).validate()
+
+    def test_cross_sheet_duplicates_and_untrusted_identity(self):
+        snap = replace(self.data, tags={self.key: self.sample})
+        headers = ("Tag", "NodeId", "Target", "Quantity", "Unit", "Namespace URI")
+        row = (self.sample.browse_name, self.key[2], "Stream", "Pressure", "barG", self.key[1])
+        plan = SheetPlan("S1", [headers, row], 0, guess(headers), "urn:wrong")
+        results = compare_many(snap, {}, [plan, replace(plan, name="S2")])
+        self.assertEqual([(m.sheet, m.category) for m in results], [("S1", "중복"), ("S2", "중복")])
+        with self.assertRaises(ValueError):
+            merge_checked(snap, {}, results, True, True)
+        supplied = replace(snap, tags={self.key: replace(self.sample, unit="barG", server_unit="barG")})
+        for i, v in ((1, "ns=2;i=1001"), (2, "=A2"), (4, "kg"), (3, "")):
+            changed = list(row)
+            changed[i] = v
+            m = compare_many(supplied, {}, [replace(plan, rows=[headers, changed])])[0]
+            self.assertIsNone(m.rule, (v, m))
+        no_unit = replace(snap, tags={self.key: replace(self.sample, unit="", server_unit="")})
+        m, = compare_many(no_unit, {}, [plan])
+        self.assertIn("정의서 단위", m.reason)
+        self.assertEqual(m.rule.input_unit, "barG")
+        code_only = replace(plan, columns={"code": 0, "target": 2, "quantity": 3, "unit": 4}, common_uri="")
+        m, = compare_many(snap, {}, [code_only])
+        self.assertEqual(m.category, "확인 필요")
+        self.assertIsNone(m.rule)
+        m, = compare_many(snap, {}, [code_only], overrides={("S1", 2): self.key})
+        self.assertEqual(m.category, "직접 지정")
+        self.assertEqual(m.rule.output, ("Stream", "Pressure"))
+        # A blank URI cell must not silently fall back to any shared namespace.
+        m, = compare_many(snap, {}, [replace(plan, rows=[headers, (*row[:-1], "")])])
+        self.assertEqual(m.category, "후보")
+
+    def test_reusable_columns_survive_reordering_without_reusing_namespace(self):
+        headers = ("Area", "System", "Equipment", "Tag", "NodeId", "Target", "Quantity")
+        spec = Layout.detect([headers], "urn:old")
+        self.assertEqual(spec.levels, (0, 1, 2))
+        config = spec.export(headers)
+        self.assertNotIn("urn:old", str(config))
+        reordered = tuple(reversed(headers))
+        updated = Layout.restore(config, reordered, 2, "urn:new")
+        self.assertEqual((updated.levels, updated.columns["node"], updated.common), ((6, 5, 4), 2, "urn:new"))
+        for invalid in (headers[:-1], (*headers, "Equipment")):
+            with self.assertRaises(ValueError):
+                Layout.restore(config, invalid, 0, "")
 
     def test_definition_unit_roundtrip_and_manual_override(self):
         sample = replace(self.sample, state="Current", value=0.125)

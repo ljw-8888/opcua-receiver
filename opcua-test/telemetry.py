@@ -96,7 +96,7 @@ def endpoint(host, port):
     port = int(port)
     if not 1024 <= port <= 65535:
         raise ValueError("Port must be 1024..65535")
-    return f"opc.tcp://{address}:{port}/hd/"
+    return f"opc.tcp://{address}:{port}"
 
 
 def simulated_values(tags, variation, rng):
