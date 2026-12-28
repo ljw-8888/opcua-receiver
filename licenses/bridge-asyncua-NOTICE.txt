@@ -1,0 +1,21 @@
+OPC UA Data Bridge v0.5.0 — asyncua
+
+The Windows executable includes asyncua 2.1.0 by Olivier
+Roulet-Dubonnet and the FreeOpcUa contributors. asyncua is distributed
+under the GNU Lesser General Public License, version 3 or later.
+Upstream copyright notices are retained in the accompanying source.
+
+License texts: LGPL-3.0.txt and GPL-3.0.txt.
+Upstream project: https://github.com/FreeOpcUa/opcua-asyncio
+Source distribution: https://pypi.org/project/asyncua/2.1.0/#files
+asyncua-2.1.0.tar.gz SHA-256:
+d741f5e21f189ac0a45b8dda13539c2d49d8d992b9b62d2758efe1bfd3d1454c
+
+The corresponding Bridge source is tagged v0.5.0.
+The Bridge and asyncua source archives accompany the executable at
+https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.5.0
+
+Recipients may modify asyncua and recombine it with the Bridge,
+including reverse engineering for debugging those modifications.
+Windows rebuild instructions:
+https://github.com/ljw-8888/opcua-receiver/blob/v0.5.0/bridge/README.md

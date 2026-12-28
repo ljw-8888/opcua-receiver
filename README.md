@@ -1,10 +1,22 @@
 # OPC UA 수신과 Omniverse 시각화 연동
 
-Windows·Ubuntu에서는 데스크톱 수신기로 OPC UA 서버에 연결해 태그 값을 확인하고 Excel이나 USDA로 저장할 수 있다. Omniverse에서는 Kit 수신기가 저장한 USDA를 Translator가 읽고, 그래픽팀은 그 측정값을 자기 확장의 설비 화면에 연결한다.
+**OPC UA Data Bridge**는 서버에서 선택한 태그를 구독하고, 설비 코드로 들어오는 값을 측정 대상과 항목으로 바꾼다. 측정값을 선택하면 서버 경로와 원본값을 함께 볼 수 있다.
 
-![압력 태그가 시험 서버에서 Kit 수신기의 USDA를 거쳐 Translator의 측정값이 되고, 그래픽팀의 배관 압력 칸에 표시되는 과정](exts/hd.usda.translator/docs/receiver-to-display.png)
+| 용도 | 실행 파일과 안내 |
+|---|---|
+| 실시간으로 태그를 수신하고 매핑·변환 | [Windows Bridge](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/OPCUA-Data-Bridge.exe) · [사용 방법](bridge/README.md) |
+| 서버 연결 확인, 원본 Excel·USDA 저장 | [Windows 수신기](#windows-데스크톱-실행) · [Ubuntu 수신기](#ubuntu-데스크톱-실행) |
+| 수신기가 저장한 USDA로 매핑 검증 | [Windows Translator](translator/README.md) |
+| Omniverse에서 USDA를 읽어 그래픽 확장에 전달 | [Kit 수신기와 Translator](#omniverse-kit에서-시작하기) |
 
-[태그를 화면 항목에 연결하는 전체 그림 보기](exts/hd.usda.translator/docs/graphics-handoff.png)
+## Windows Bridge에서 수신과 매핑
+
+1. [OPCUA-Data-Bridge.exe](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/OPCUA-Data-Bridge.exe)를 실행한다. **서버 연결**에서 `opc.tcp://서버주소:포트` 형식으로 주소를 입력하고 **연결**을 누른다.
+2. **수신 태그**에서 설비를 선택하고 **하위 태그 조회**를 누른다. 필요한 태그를 체크하고 **수신 시작**을 누르면 수신값과 품질이 표시된다.
+3. **태그 매핑 → 매핑 Excel 만들기**로 양식을 받는다. 원본 단위, 측정 대상, 측정 항목을 채운 뒤 **매핑 Excel 불러오기 → 매핑 적용**을 누른다.
+4. **변환 결과**에서 측정값을 선택해 하단의 원본 태그와 대조한다. **프로젝트 저장**으로 설정을 보관하면 다음에는 **프로젝트 열기 → 연결 → 목록에 추가 → 수신 시작** 순으로 진행할 수 있다.
+
+Bridge는 수신한 값을 메모리에서 변환한다. 프로젝트에는 연결 설정, 수신 목록, 매핑을 저장한다. 측정값을 파일로 남기려면 **변환 결과 내보내기 (Excel)**을 사용한다. [빌드 방법](bridge/README.md#실행과-빌드)
 
 <a id="데스크톱-수신기-실행"></a>
 
@@ -99,6 +111,10 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 ## 2. Omniverse에서 수신·시각화
 
+![압력 태그가 시험 서버에서 Kit 수신기의 USDA를 거쳐 Translator의 측정값이 되고, 그래픽팀의 배관 압력 칸에 표시되는 과정](exts/hd.usda.translator/docs/receiver-to-display.png)
+
+[태그를 화면 항목에 연결하는 전체 그림 보기](exts/hd.usda.translator/docs/graphics-handoff.png)
+
 ### Omniverse Kit에서 시작하기
 
 Kit에서 바로 수신할 때는 아래 절차부터 시작한다. 수신기 확장은 Python 3.12를 내장한 Windows·Linux x86-64용 GUI Kit 앱에서 사용할 수 있다.
@@ -118,14 +134,14 @@ Kit을 다시 열 때도 두 확장을 사용하려면 각각 **Autoload**를 �
 ### Kit 수신기에서 로컬 USDA 저장
 
 1. **Window → OPC UA Settings**를 연다. **서버 연결** 탭에 사용할 Endpoint를 입력하고 **연결**을 누른다. 시험 서버는 `opc.tcp://218.52.73.150:4840`이며, `None`과 `Anonymous`로 연결한다.
-2. **Objects → Telemetry**에서 확인할 태그를 고른다. 처음 시험할 때는 `Stream/1/Pressure`와 `Stream/1/Temperature`를 선택한다.
+2. Equipment Code 서버에서는 **Objects → D07**에서 하위 태그를 선택한다. Telemetry 서버에서는 **Objects → Telemetry**에서 `Stream/1/Pressure`와 `Stream/1/Temperature`를 선택한다.
 3. **저장 형식**에서 `USD (.usda)`를 선택하고, Kit을 실행 중인 PC의 기존 폴더에 `telemetry.usda`를 지정한다. **수신·저장 시작**을 눌러 최근 저장 시각이 갱신되는지 확인한다. [Kit 수신기 가이드](exts/hd.opcua.receiver/docs/README.md)
 
 ### Translator에서 측정값 확인
 
 같은 Kit 앱에서 **Window → Live USDA Translator → Open USDA...**로 수신기가 쓰고 있는 파일을 연다. 처음에는 모든 태그가 미매핑 상태다.
 
-- **시험 서버**에서는 **Load JSON...**으로 [시험 서버용 매핑](translator/test-server/test-server-mapping.json)을 연다. 113개를 모두 수신하면 112개를 변환하고 `System/Heartbeat`는 제외한다.
+- **Equipment Code**에서는 **Load JSON...**으로 Windows Translator에서 저장한 매핑 JSON을 연다. **Telemetry**에서는 [Telemetry 매핑](translator/test-server/test-server-mapping.json)을 연다. 113개를 모두 수신하면 112개를 변환하고 `System/Heartbeat`는 제외한다.
 - **설비별 코드**는 [Windows용 Translator](translator/README.md)에서 같은 USDA를 열고 측정 대상·측정 항목·출력 단위를 지정한다. **JSON 저장**으로 만든 JSON을 Kit의 **Load JSON...**에서 불러온다.
 
 **Badge tags**에서 표시할 항목을 고른다. `No tag`가 뜨면 수신 목록과 적용한 매핑을 확인한다.
@@ -166,5 +182,7 @@ Translator의 뷰포트 오버레이도 같은 함수를 호출한다. 확장 �
 - **운영 PC에서의 표시** — 사용할 Kit 앱에서 수신기와 Translator를 함께 켜고, 같은 태그의 값을 수신 표와 배지에서 대조한다. 수신기의 파일 저장을 중지하면 배지가 `Stopped`로 바뀌고, 같은 USDA에 저장을 재개하면 현재값으로 돌아오는지 확인한다.
 
 ## 라이선스
+
+Windows Bridge에 포함한 통신 라이브러리의 [사용 고지](licenses/bridge-asyncua-NOTICE.txt)와 [소스 및 라이선스](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.5.0)는 배포본과 함께 제공한다.
 
 수신기에 포함한 `asyncua 2.1.0`의 라이선스는 LGPL v3 이상이다. [사용 고지](licenses/asyncua-NOTICE.txt) · [LGPL v3](licenses/LGPL-3.0.txt) · [GPL v3](licenses/GPL-3.0.txt) · [글꼴 라이선스](exts/hd.opcua.receiver/data/FONT-LICENSE.txt)

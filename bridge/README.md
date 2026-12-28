@@ -18,6 +18,12 @@ Windows에서 OPC UA 태그를 구독하고 수신한 값을 메모리에서 변
 
 **수신 중지**를 누르면 구독과 변환이 멈춥니다. 입력 중인 매핑이 있으면 마지막 수신값과 입력 내용이 남습니다. **매핑 적용** 또는 **입력 취소**를 누르면 수신 태그 목록으로 돌아갑니다. 기존 USDA 파일은 [USDA Translator](../translator/README.md)에서 확인할 수 있습니다.
 
+### Windows 실행 파일
+
+[OPCUA-Data-Bridge.exe](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/OPCUA-Data-Bridge.exe)를 내려받아 실행합니다. 기존 프로젝트가 있다면 **프로젝트 열기**로 `.project.json` 또는 프로젝트로 저장한 `.json`을 선택합니다. **연결**을 누르면 저장한 목록과 서버를 대조합니다. 일치하는 태그를 확인하고 **목록에 추가 → 수신 시작**을 누릅니다.
+
+측정 대상이 `Stream 1`, 항목이 `Pressure`인 행을 찾으려면 **변환 결과**에서 `Stream 1 Pressure`를 검색합니다. 행을 클릭하면 수신값과 원본 단위, 변환에 사용한 태그 주소가 아래에 표시됩니다.
+
 ## 작업을 저장하고 다시 연결하기
 
 상단에는 현재 프로젝트명과 변경 여부가 표시됩니다. **프로젝트 저장** 또는 **Ctrl+S**로 저장할 위치를 지정합니다. 서버 연결을 해제한 뒤에도 수신 목록과 매핑을 저장할 수 있습니다. 저장하지 않은 변경 사항이 있으면 종료하거나 다른 프로젝트를 열 때 저장 여부를 묻습니다.
@@ -77,6 +83,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe bridge/main.py
 .\.venv\Scripts\python.exe -m PyInstaller --workpath dist/bridge-build --distpath dist/bridge-app bridge/bridge.spec
 ```
+
+[배포본에 포함된 asyncua 소스](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/asyncua-2.1.0.tar.gz)로 빌드하려면 압축을 풀고 위 PyInstaller 명령 전에 `.\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps C:\src\asyncua-2.1.0`을 실행합니다. 경로는 소스를 풀어 둔 폴더에 맞춥니다.
 
 ## 결과 대조
 
