@@ -20,11 +20,12 @@ from hd_usda_translator.mapping import make_exclusion, make_rule, signature, val
 
 OLD_HEADERS = ("서버 경로", "원본 태그", "수신 단위", "대상", "측정 항목", "출력 단위", "설명",
            "자료형", "NodeId", "Namespace URI", "Endpoint", "원본 확인", "행 확인")
-HEADERS = ("서버 경로 (원본)", "원본 태그", "수신 단위", "측정 대상 (입력)", "측정 항목 (입력)",
+V1_HEADERS = ("서버 경로 (원본)", "원본 태그", "수신 단위", "측정 대상 (입력)", "측정 항목 (입력)",
            "출력 단위 (입력)", "설명 (선택)", *OLD_HEADERS[7:])
 DIVIDER = Side(style="medium", color="157258")
+HEADERS = (*V1_HEADERS[:2], "원본 단위", *V1_HEADERS[3:])
 RESULT = ("측정 대상", "측정 항목", "값", "단위", "설명", "상태", "품질", "서버 경로", "원본 태그",
-          "원본값", "수신 단위", "NodeId", "Namespace URI", "Endpoint", "수신 시각 (KST)")
+          "원본값", "원본 단위", "NodeId", "Namespace URI", "Endpoint", "수신 시각 (KST)")
 
 
 def create_sheet(title, headers, widths, editing=False):
@@ -43,7 +44,7 @@ def create_sheet(title, headers, widths, editing=False):
     return book, sheet
 
 
-def append(sheet, i, values, editing=False):
+def append(sheet, i, values, editing=False, unit_input=False):
     for col, value in enumerate(values, 1):
         cell = sheet.cell(i, col)
         if isinstance(value, int) and abs(value) >= 10**15:
@@ -55,7 +56,7 @@ def append(sheet, i, values, editing=False):
         cell.value = value
         if isinstance(value, str):
             cell.data_type = "s"
-        editable = editing and 4 <= col <= 7
+        editable = editing and (4 <= col <= 7 or (col == 3 and unit_input))
         color = ("E0F2E9" if i % 2 else "EBF7F1") if editable else ("F0F4F6" if i % 2 else "FAFBFC")
         cell.fill = PatternFill("solid", fgColor=color)
         cell.alignment = Alignment(vertical="center", wrap_text=col == 1 or "\n" in str(value))
@@ -126,11 +127,12 @@ def original_matches(key, sample, cols):
 
 def template(path, snapshot, rules):
     book, sheet = create_sheet("태그 매핑", HEADERS, (45, 27, 16, 25, 25, 23, 28, 15, 32, 36, 44, 14, 14), True)
-    sheet["A1"].comment = Comment("녹색 D~G열만 편집하세요. 원본 정보는 불러올 때 태그 확인에 사용합니다.", "USDA Translator")
+    sheet["A1"].comment = Comment("녹색 칸만 편집하세요. 수신 단위가 없는 태그는 C열에 원본 단위를 입력합니다.", "USDA Translator")
+    sheet["C1"].comment = Comment("원본 단위가 비어 있으면 정의서의 단위를 입력하세요. 0~1은 fraction, 0~100은 %입니다.", "USDA Translator")
     for col, text in zip("DEFG", (
         "예시  Stream 1, Tank 1. 제외하려면 대상에 ‘제외’만 입력하고 측정 항목과 출력 단위는 비우세요.",
         "예시  Pressure, Temperature, Level. 비워 둔 행은 기존 매핑을 유지합니다.",
-        "수신 단위가 없으면 실제 단위를 기입하세요. 비우면 수신 단위를 씁니다. 단위가 없는 항목에는 ‘단위 없음’을 입력하세요.",
+        "비우면 원본 단위를 유지합니다. 원본 fraction을 %로 출력하면 100을 곱합니다. 단위가 없는 항목에는 ‘단위 없음’을 입력하세요.",
         "선택 사항. 예시  분리기 입구 압력")):
         sheet[col + "1"].comment = Comment(text, "USDA Translator")
     sheet.column_dimensions["L"].hidden = True
@@ -146,7 +148,8 @@ def template(path, snapshot, rules):
                 fields = ("제외", "", "", rule.description)
             else:
                 fields = (rule.target, rule.quantity, "단위 없음" if rule.unitless else rule.unit, rule.description)
-        append(sheet, i, (*src[:3], *fields, *src[3:], row_digest(src)), True)
+        source_unit = sample.unit or (rule.input_unit if rule and rule.matches(sample) else "")
+        append(sheet, i, (*src[:2], source_unit, *fields, *src[3:], row_digest(src)), True, not sample.unit)
     finish(book, sheet, path)
 
 
@@ -169,7 +172,7 @@ def inspect_template(path, snapshot, rules):
         rows = sheet.iter_rows(max_col=len(HEADERS))
         header = tuple(c.value for c in next(rows, ()))
         legacy = header == OLD_HEADERS[:-1] + (None,)
-        if header not in (HEADERS, OLD_HEADERS) and not legacy:
+        if header not in (HEADERS, V1_HEADERS, OLD_HEADERS) and not legacy:
             raise ValueError("열 이름과 순서를 원래 양식대로 유지하세요.")
         for line, cells in enumerate(rows, 2):
             if any(c.data_type == "f" for c in cells):
@@ -182,6 +185,10 @@ def inspect_template(path, snapshot, rules):
             original_key = cols[10], cols[9], cols[8]
             key = (snapshot.source, *original_key[1:])
             src = cols[:3] + cols[7:12]
+            input_unit = ""
+            if header == HEADERS and cols[2] and row_digest(src) != cols[12]:
+                src = (*src[:2], "", *src[3:])
+                input_unit = cols[2].strip()
             sample = snapshot.tags.get(key)
             report.source = report.source or original_key[0]
             if not all(original_key) or report.source != original_key[0]:
@@ -205,7 +212,7 @@ def inspect_template(path, snapshot, rules):
                     else:
                         unitless = unit == "단위 없음"
                         entries[key] = make_rule(sample, target, quantity, "" if unitless else unit, desc,
-                                                 unitless=unitless)
+                                                 unitless=unitless, input_unit=input_unit)
                     lines[key] = line
                 except ValueError as exc:
                     issues.append(f"{line}행  {exc}")
@@ -245,5 +252,5 @@ def export_results(path, snapshot, rules, rows):
         append(sheet, i, (m.target, m.quantity if m.target else "", m.value, "단위 없음" if rule and rule.unitless else m.unit,
                           rule.description if rule else "",
                           m.status, s.quality, s.path_text, s.server_name or s.display_name, s.value,
-                          s.unit, key[2], key[1], key[0], korea_time(s.received_at)))
+                          s.unit or (rule.input_unit if rule else ""), key[2], key[1], key[0], korea_time(s.received_at)))
     finish(book, sheet, path)

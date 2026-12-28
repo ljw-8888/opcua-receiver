@@ -6,6 +6,11 @@ from collections import deque
 
 from asyncua import ua
 
+if __package__:
+    from .display_format import search_words
+else:
+    from display_format import search_words
+
 ROOT_NODE = "i=85"
 BATCH = 8
 
@@ -28,7 +33,7 @@ def contains_word(text, word):
 def matches(tag, query, alias="", parent=None):
     common = " ".join((alias, tag["metric"], tag["node_id"],
                        tag.get("browse_name", ""))).casefold()
-    words = [word for word in query.casefold().split() if not contains_word(common, word)
+    words = [word for word in search_words(query) if not contains_word(common, word)
              and (word.isdecimal() or word not in tag["namespace_uri"].casefold())]
     return not words or any(
         (parent is None or parent in path[:-1]) and all(contains_word(text, word) for word in words)
@@ -42,7 +47,7 @@ def path_label(tag, parent=None, query=""):
     choices = [i for i, path in enumerate(paths) if parent is None or parent in path[:-1]]
     index = choices[0] if choices else 0
     if query and len(choices) > 1:
-        words = query.casefold().split()
+        words = search_words(query)
         index = max(choices, key=lambda i: sum(contains_word(tag["search_paths"][i], w) for w in words))
     label = " › ".join(map(_name, paths[index][1:-1])) or "Objects"
     return label + (f" (+{len(paths)-1})" if len(paths) > 1 else "")

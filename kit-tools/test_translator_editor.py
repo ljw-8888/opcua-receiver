@@ -17,6 +17,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 import gui
+from definitions import common_namespace, compare, guess, merge_checked, percent_preview
 from hd_usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
 from hd_usda_translator.telemetry import read_snapshot, publication_status
 from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
@@ -39,6 +40,78 @@ class EditorTests(unittest.TestCase):
         self.rule = make_rule(self.sample, "Stream 1", "Pressure", "barG", "입구 압력")
         self.rules = {self.key: self.rule}
         self.addCleanup(_publish, None)
+
+    def test_definition_join_requires_identity_and_blocks_ambiguity(self):
+        header = ("측정 항목", "NodeId", "단위", "설비명", "서버 경로", "태그 코드")
+        code = self.sample.browse_name
+        path = " / ".join(seg.browse_name for seg in self.sample.paths[0][:-1])
+        row = ("압력", self.key[2], "barG", "Stream 1", path, code)
+        snap = replace(self.data, tags={self.key: self.sample})
+
+        def check(*rows, existing=None, uri=self.key[1]):
+            return compare(snap, existing or {}, [header, *rows], 0, guess(header), uri)
+
+        self.assertEqual(common_namespace({"설명": [("01", "Namespace URI", self.key[1])]}), self.key[1])
+        self.assertEqual(common_namespace({"태그": [header, row]}), "")
+        exact, = check(row)
+        self.assertEqual(exact.category, "일치", exact.reason)
+        self.assertEqual(exact.rule.output, ("Stream 1", "Pressure"))
+        self.assertEqual([m.category for m in check(row, row)], ["중복", "중복"])
+        self.assertEqual([m.category for m in check(row, uri="urn:other")], ["정의서만", "수신만"])
+        self.assertEqual(check((*row[:4], "Objects / other", code))[0].category, "확인 필요")
+        self.assertEqual(check((*row[:2], "", *row[3:]))[0].category, "확인 필요")
+        self.assertEqual(check((row[0], "i=0", *row[2:]))[0].category, "정의서만")
+        candidate = check((row[0], "", *row[2:]))
+        self.assertEqual(candidate[0].category, "후보")
+        with self.assertRaises(ValueError):
+            merge_checked(snap, {}, candidate)
+        other = {self.key: replace(exact.rule, target="Stream 2")}
+        proposed = check(row, existing=other, uri="")
+        self.assertEqual(proposed[0].category, "매핑 다름")
+        for flags in ((True, False), (False, True), (False, False)):
+            with self.assertRaises(ValueError):
+                merge_checked(snap, other, proposed, *flags)
+        new, count = merge_checked(snap, other, proposed, True, True)
+        self.assertEqual(count, 1)
+        self.assertEqual(new[self.key], exact.rule)
+        self.assertEqual(other[self.key].target, "Stream 2")
+
+    def test_definition_unit_roundtrip_and_manual_override(self):
+        sample = replace(self.sample, state="Current", value=0.125)
+        snap = replace(self.data, tags={self.key: sample})
+        ref = ("Stream 1", "Liquid Fraction", "fraction")
+        rule = make_rule(sample, *ref[:2], "%", input_unit=ref[-1], reference=ref)
+        rules = {self.key: rule}
+        self.assertEqual(percent_preview(sample, "fraction", "%"), "0.125 fraction → 12.5 %")
+        for raw, unit, value in ((.125, "fraction", 12.5), (12.5, "%", 12.5), (0, "fraction", 0),
+                                 (1.01, "fraction", None), (-1, "%", None), (.125, "", None)):
+            s = replace(snap, tags={self.key: replace(sample, value=raw)})
+            item, = translate(s, "Live", {self.key: replace(rule, input_unit=unit)})
+            self.assertEqual(item.value, value)
+        with self.assertRaises(ValueError):
+            make_rule(sample, *ref[:2], "%")
+        with self.assertRaises(ValueError):
+            make_rule(replace(sample, unit="kPa"), *ref[:2], "barG", input_unit="barG")
+        path = self.path / "definition.json"
+        save_rules(path, snap.source, rules)
+        self.assertEqual(load_rules(path, snap.source), rules)
+        sheet = self.path / "mapped.xlsx"
+        template(sheet, snap, rules)
+        self.assertEqual(read_template(sheet, snap, {})[self.key], replace(rule, reference=()))
+        w = gui.Translator()
+        self.addCleanup(w.pool.shutdown)
+        w.refresh(snap)
+        w.replace_rules(rules)
+        w.table.setCurrentItem(w.items[self.key])
+        w.inputs[0].setText("Stream 2")
+        with patch.object(w, "ask", return_value=False) as dialog:
+            w.apply_button.click()
+            self.assertIn("Stream 1 → Stream 2", dialog.call_args.args[-1])
+        self.assertEqual(w.rules, rules)
+        with patch.object(w, "ask", return_value=True):
+            w.apply_button.click()
+        self.assertEqual(w.rules[self.key].reference, ref)
+        self.assertEqual(w.rules[self.key].target, "Stream 2")
 
     def test_kst_results_precision_and_source(self):
         utc = "2026-12-31T15:05:06.789+00:00"
@@ -89,7 +162,8 @@ class EditorTests(unittest.TestCase):
             sheet = book.active
             self.assertEqual(tuple(c.value for c in sheet[1]), HEADERS)
             self.assertFalse(sheet["D2"].protection.locked)
-            self.assertTrue(sheet["C2"].protection.locked)
+            self.assertFalse(sheet["C2"].protection.locked)  # No engineering unit on this source.
+            self.assertTrue(sheet["B2"].protection.locked)
             for i, title in enumerate(OLD_HEADERS, 1):
                 sheet.cell(1, i).value = title
             book.save(path)
@@ -475,7 +549,10 @@ class EditorTests(unittest.TestCase):
         for widget, value in zip(w.inputs, ("Stream 1", "Pressure", "barG", "입구 압력")):
             widget.setText(value)
         w.apply_button.click()
-        self.assertEqual(w.rules, self.rules)
+        self.assertFalse(w.rules)
+        w.input_unit.setText("barG")
+        w.apply_button.click()
+        self.assertEqual(w.rules, {self.key: replace(self.rule, input_unit="barG")})
         w.tabs.setCurrentIndex(1)
         self.assertEqual(w.items[self.key].text(2), "4.575")
         w.tabs.setCurrentIndex(0)

@@ -26,7 +26,7 @@ from telemetry import (LEGACY_PREFIX, NAMESPACE, Receiver, SECURITY_MODES, addre
                        validate_endpoint)
 from latest_usda import UsdaOutput, next_save, received_count
 from tag_catalog import ROOT_NODE, matches, path_label
-from tag_files import apply_override, check_selection, export_catalog, load_selection, manual_unit, save_selection
+from tag_files import apply_override, browse_selection, check_selection, export_catalog, load_selection, manual_unit, save_selection
 
 
 ROOT = Path(__file__).resolve().parent
@@ -300,12 +300,14 @@ class Panel(QWidget):
         self.browser_split.addWidget(side)
         self.browser_split.addWidget(self.tree)
         receive.addWidget(self.browser_split, 1)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.copy_tag_menu)
         self.columns = TableLayout(self.tree, "receiver", self.browser_split)
         self.precision = PrecisionBox(self.columns.settings, 7)
         line.insertWidget(line.indexOf(self.scope) + 1, self.precision)
         self.precision.currentIndexChanged.connect(self.sync_tree)
-        self.columns.configure("tags", (250, 160, 107, 87, 78, 130, 169),
-                               (4, 3, 1, 1, 1, 1, 3), (0, 6, 2, 3, 4, 5, 1))
+        self.columns.configure("tags_path", (130, 130, 108, 72, 76, 135, 175),
+                               (2, 3, 1, 1, 1, 1, 4), (0, 6, 1, 2, 3, 4, 5))
         group = QGroupBox("수신값 저장")
         receive.addWidget(group)
         file_box = QVBoxLayout(group)
@@ -488,8 +490,8 @@ class Panel(QWidget):
         self.scan_button.setEnabled(connected and (self.recursive or (not self.busy and self.groups.currentItem() is not None)))
         self.scan_button.setText("조회 중지" if self.recursive else "하위 태그 조회")
         self.actions.setEnabled(connected and not self.busy)
-        self.export_action.setText(f"표시된 원본 태그 {len(displayed):,}개 내보내기 (Excel)…")
-        self.save_action.setText(f"수신할 태그 목록 {len(self.chosen):,}개 저장 (JSON)…")
+        self.export_action.setText(f"{scope if scope == '검색 결과' else '현재 목록'} {len(displayed):,}개 내보내기 (Excel)…")
+        self.save_action.setText(f"선택한 태그 {len(self.chosen):,}개 저장 (JSON)…")
         self.export_action.setEnabled(bool(displayed))
         self.save_action.setEnabled(bool(self.chosen))
         self.load_action.setEnabled(editable)
@@ -692,7 +694,7 @@ class Panel(QWidget):
         elif self.chosen_view.isChecked():
             hint = "선택한 태그가 없습니다."
         elif group and group.childCount():
-            hint = "하위 항목에서 태그를 조회할 수 있습니다."
+            hint = f"{group.text(0)} 아래에 폴더 {group.childCount()}개가 있습니다."
         else:
             hint = "표시할 태그가 없습니다."
         self.group_hint.setText(hint)
@@ -701,6 +703,20 @@ class Panel(QWidget):
                                    and not self.search.text().strip() and not self.busy
                                    and self.receiver.state == "Connected")
         self.show_count()
+
+    def copy_tag_menu(self, pos):
+        item = self.tree.itemAt(pos)
+        if item is None:
+            return
+        key = item.data(0, Qt.ItemDataRole.UserRole)
+        tag = next((t for t in self.receiver.tags if t["identifier"] == key), None)
+        if tag:
+            menu = QMenu(self)
+            for title, field in (("전체 경로", "path_text"), ("NodeId", "node_id"), ("Namespace URI", "namespace_uri")):
+                if value := tag.get(field):
+                    menu.addAction(title + " 복사", lambda checked=False, v=value: QApplication.clipboard().setText(v))
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+            menu.deleteLater()
 
     def update_rows(self):
         managing = self.tabs.currentIndex() == 2
@@ -965,8 +981,24 @@ class Panel(QWidget):
                     if str(exc) == "Endpoint mismatch":
                         raise ValueError("현재 연결한 서버와 목록에 저장된 서버 주소가 다릅니다.") from exc
                     raise ValueError("수신기에서 저장한 태그 목록(.json)을 선택하세요. 매핑 설정은 Translator에서 엽니다.") from exc
+                self.note.setText("목록에 저장된 경로를 확인하고 있습니다.")
+                failed = await browse_selection(self.receiver, records, lambda n, count:
+                    self.note.setText(f"저장된 경로 조회 중 · 항목 {n:,}개 확인 · 태그 {count:,}개"))
+                root = self.groups.topLevelItem(0)
+                if root:
+                    mode = "chosen" if self.chosen_view.isChecked() else "all" if self.all_view.isChecked() else ""
+                    self.restore_browser(root, mode)
                 checked = await check_selection(self.receiver, records, self.registrations.get(self.receiver.url))
-                self.confirm_selection(client, *checked)
+                unresolved = []
+                absent = []
+                missing = set(checked[2])
+                for key, row in records.items():
+                    if key in checked[0] or row["node_id"] not in missing or key in self.receiver.catalog.keys:
+                        continue
+                    routes = row["routes"]
+                    blocked = not routes or any(tuple(p[:2]) in failed for route in routes for p in route[:-1])
+                    (unresolved if blocked else absent).append(row["node_id"])
+                self.confirm_selection(client, checked[0], checked[1], unresolved, checked[3], absent)
                 return
             keys = self.displayed_keys() if op == "export" else self.chosen.copy()
             if not keys:
@@ -987,8 +1019,10 @@ class Panel(QWidget):
                 self.busy = False
                 self.sync_tree()
 
-    def confirm_selection(self, client, valid, overrides, missing, changed):
+    def confirm_selection(self, client, valid, overrides, missing, changed, absent=()):
         summary = f"일치 {len(valid)}개 · 미조회 {len(missing)}개 · 정보 변경 {len(changed)}개"
+        if absent:
+            summary += f" · 경로에 없음 {len(absent)}개"
         direct = sum(t["identifier"] in valid and not t.get("paths") for t in self.receiver.tags)
         if direct:
             summary += f"\n일치 항목 중 {direct}개는 주소 확인 · 경로 미확인"
@@ -998,8 +1032,9 @@ class Panel(QWidget):
         box.setWindowTitle("수신할 태그 목록 확인")
         box.setText(summary)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        if missing or changed:
-            box.setDetailedText("\n".join([f"미조회  {i}" for i in missing] + [f"정보 변경  {i}" for i in changed]))
+        if missing or changed or absent:
+            box.setDetailedText("\n".join([f"미조회  {i}" for i in missing] + [f"정보 변경  {i}" for i in changed]
+                                          + [f"저장된 경로에 없음  {i}" for i in absent]))
         if valid:
             box.setInformativeText("일치하는 태그만 수신할 태그 목록에 추가합니다. 이미 선택한 항목은 그대로 둡니다.")
             apply = box.addButton("목록에 추가", QMessageBox.ButtonRole.AcceptRole)
@@ -1014,7 +1049,7 @@ class Panel(QWidget):
                 self.note.setText(summary)
             apply.clicked.connect(accept)
         else:
-            box.setInformativeText("추가할 태그가 없습니다. Objects에서 ‘하위 태그 조회’ 후 다시 확인하세요.")
+            box.setInformativeText("일치하는 태그가 없습니다. 서버 경로와 접근 권한을 확인하세요.")
         box.open()
 
     async def add(self):

@@ -26,7 +26,9 @@ from hd_usda_translator.measurements import translate
 from hd_usda_translator.telemetry import SnapshotFile, publication_status
 from workbook import TemplateErrors, export_results, inspect_template, template
 from table_layout import TableLayout, PrecisionBox, TagItem
-from display_format import korea_time, natural_key
+from display_format import korea_time, natural_key, search_words
+from definition_dialog import DefinitionDialog
+from definitions import difference, percent_preview
 
 
 LIVE = {"Stopped": "파일 갱신 중지", "Live": "정상", "No update": "갱신 지연",
@@ -250,6 +252,9 @@ class Translator(QWidget):
             QShortcut(shortcut, self, activated=lambda b=widget: b.click() if b.isVisible() else None)
             widget.setToolTip(widget.text() + "  " + shortcut)
             bar.addWidget(widget)
+        self.definition_button = button("태그 정의서 불러오기", self.open_definitions)
+        self.definition_button.setToolTip("현장 Excel 열을 지정하고 수신한 주소와 대조합니다.")
+        bar.addWidget(self.definition_button)
         self.excel = QPushButton("매핑표 편집 (Excel)  ")
         menu = QMenu(self.excel)
         self.template_button = menu.addAction("매핑표 내보내기…", lambda: self.export(True))
@@ -290,7 +295,7 @@ class Translator(QWidget):
         body = QVBoxLayout(right)
         body.setContentsMargins(0, 0, 0, 0)
         toolbar = QHBoxLayout()
-        self.search = entry("측정 대상, 측정 항목, 원본 태그 또는 NodeId 검색")
+        self.search = entry("서버 경로, 태그, NodeId, 측정 대상 또는 항목 검색")
         self.search.setClearButtonEnabled(True)
         toolbar.addWidget(self.search, 1)
         self.filter = QComboBox()
@@ -339,10 +344,19 @@ class Translator(QWidget):
         edit = QGridLayout(self.editor)
         edit.setHorizontalSpacing(10)
         edit.setContentsMargins(12, 7, 12, 10)
+        self.input_unit = entry("정의서 단위")
+        self.input_unit.setAccessibleName("원본 단위")
+        self.input_unit.setToolTip("수신 단위가 비어 있으면 정의서의 단위를 입력하세요. 0~1 비율은 fraction입니다.")
+        self.input_unit.textEdited.connect(self.mark_edited)
+        self.input_unit.returnPressed.connect(self.apply)
+        edit.addWidget(label("원본 단위"), 1, 2)
+        edit.addWidget(self.input_unit, 2, 2)
+        edit.setColumnStretch(2, 2)
         self.inputs = []
         for col, (name, hint, width) in enumerate((("측정 대상", "", 3), ("측정 항목", "", 3),
                                                    ("출력 단위", "", 2), ("설명", "선택 사항", 4))):
-            if col == 2:
+            col = col if col < 2 else col + 1
+            if col == 3:
                 unit_header = QHBoxLayout()
                 unit_header.addWidget(label(name))
                 unit_header.addStretch()
@@ -356,6 +370,8 @@ class Translator(QWidget):
             edit.addWidget(field, 2, col)
             edit.setColumnStretch(col, width)
             self.inputs.append(field)
+        self.setTabOrder(self.inputs[1], self.input_unit)
+        self.setTabOrder(self.input_unit, self.inputs[2])
         self.completions = []
         for field in self.inputs[:3]:
             model = QStringListModel(field)
@@ -368,19 +384,19 @@ class Translator(QWidget):
         self.unitless.clicked.connect(self.mark_edited)
         self.unitless.setToolTip("서버가 단위를 보내지 않고, 실제로도 단위가 없는 값에만 사용합니다.")
         unit_header.addWidget(self.unitless)
-        self.inputs[2].setToolTip("비우면 수신 단위를 사용합니다. fraction을 %로 지정하면 100을 곱합니다.")
+        self.inputs[2].setToolTip("비우면 원본 단위를 사용합니다. fraction을 %로 지정하면 100을 곱합니다.")
         for field in self.inputs[:2]:
             field.textChanged.connect(self.enable_apply)
         self.apply_button = button("매핑 적용", self.apply, True)
         self.clear_button = button("매핑 해제", self.clear_rule)
         self.cancel_button = button("입력 취소", self.cancel_draft)
         self.cancel_button.setToolTip("이 행에 입력한 변경 취소 (Esc)")
-        edit.addWidget(self.apply_button, 2, 4)
-        edit.addWidget(self.clear_button, 2, 5)
-        edit.addWidget(self.cancel_button, 2, 5)
+        edit.addWidget(self.apply_button, 2, 5)
+        edit.addWidget(self.clear_button, 2, 6)
+        edit.addWidget(self.cancel_button, 2, 6)
         self.exclude_button = button("매핑 제외", self.exclude)
         self.exclude_button.setToolTip("계속 수신하면서 매핑에서만 제외합니다.")
-        edit.addWidget(self.exclude_button, 2, 6)
+        edit.addWidget(self.exclude_button, 2, 7)
         self.note = label("", "muted")
         self.note.setWordWrap(True)
         self.note.setMinimumHeight(self.note.fontMetrics().height())
@@ -428,7 +444,7 @@ class Translator(QWidget):
 
     def controls(self):
         ready = bool(self.snapshot and self.rows)
-        for widget in (self.open_json, self.excel, self.absent_button, self.recent,
+        for widget in (self.open_json, self.definition_button, self.excel, self.absent_button, self.recent,
                        self.result_button, self.filtered_button, self.tree, self.search, self.filter,
                        *self.alerts.values()):
             widget.setEnabled(ready and not self.form_dirty)
@@ -447,6 +463,7 @@ class Translator(QWidget):
         unknown = editing and not self.snapshot.tags[self.current].unit.strip()
         self.unitless.setVisible(unknown)
         self.inputs[2].setEnabled(editing and not (unknown and self.unitless.isChecked()))
+        self.input_unit.setEnabled(unknown and not self.unitless.isChecked())
         self.enable_apply()
         self.clear_button.setEnabled(editing and self.current in self.rules)
         self.clear_button.setVisible(not self.form_dirty)
@@ -467,7 +484,10 @@ class Translator(QWidget):
     def mark_edited(self):
         self.form_dirty = True
         self.controls()
-        self.message("")
+        hint = ""
+        if self.snapshot and self.current in self.snapshot.tags and not self.unitless.isChecked():
+            hint = percent_preview(self.snapshot.tags[self.current], self.input_unit.text().strip(), self.inputs[2].text())
+        self.message(hint)
 
     def ask(self, title, text, ok, details=""):
         if details:
@@ -690,7 +710,7 @@ class Translator(QWidget):
             self.filter.setCurrentText(self.tab_filters[index])
         self.original.setVisible(not index or self.current is not None)
         self.editor.setVisible(not index)
-        for widget in (self.excel, self.undo_button, self.redo_button):
+        for widget in (self.definition_button, self.excel, self.undo_button, self.redo_button):
             widget.setVisible(not index)
         self.result_button.setVisible(bool(index))
         self.filtered_button.setVisible(False)
@@ -700,11 +720,11 @@ class Translator(QWidget):
                                    compact=(142, 137, 102, 68, 77, 83, 105, 123, 129))
             headers = ["측정 대상", "측정 항목", "값", "단위", "상태", "설명", "서버 경로", "원본 태그", "수신 시각 (KST)"]
         else:
-            self.columns.configure("mapping", (183, 230, 138, 110, 115, 128, 83, 91, 83),
-                                   (3, 4, 3, 1, 2, 2, 1, 1, 1), (1, 0, 3, 8, 4, 5, 6, 7, 2),
-                                   compact=(124, 218, 138, 108, 100, 122, 79, 89, 79))
+            self.columns.configure("mapping_id", (194, 110, 137, 102, 132, 135, 88, 104, 91),
+                                   (4, 2, 3, 1, 2, 2, 1, 1, 1), (1, 0, 2, 3, 8, 4, 5, 6, 7),
+                                   compact=(150, 88, 112, 92, 103, 109, 78, 90, 80))
             headers = ["서버 경로", "원본 태그", "NodeId", "수신값", "측정 대상", "측정 항목",
-                       "출력 단위", "매핑 상태", "수신 단위"]
+                       "출력 단위", "매핑 상태", "원본 단위"]
         self.table.setHeaderLabels(headers)
         if self.snapshot:
             self.update_rows()
@@ -716,6 +736,7 @@ class Translator(QWidget):
         old_key = self.current
         was_unitless = self.unitless.isChecked()
         draft = [field.text() for field in self.inputs] if self.form_dirty else None
+        draft_unit = self.input_unit.text() if self.input_unit.isEnabled() else ""
         previous = self.tree.currentItem()
         choice = previous.data(0, ROLE) if previous else ()
         with QSignalBlocker(self.tree), QSignalBlocker(self.table):
@@ -756,6 +777,8 @@ class Translator(QWidget):
             if draft:
                 for field, text in zip(self.inputs, draft):
                     field.setText(text)
+                if not self.snapshot.tags[old_key].unit:
+                    self.input_unit.setText(draft_unit)
                 self.unitless.setChecked(was_unitless and not self.snapshot.tags[old_key].unit)
                 self.form_dirty = True
                 self.message("원본 정보가 바뀌었습니다. 입력 내용을 확인한 뒤 다시 적용하세요.", True)
@@ -806,7 +829,7 @@ class Translator(QWidget):
                 reorder |= item.set_order((0, natural_key(s.path_text), natural_key(code), key))
                 values = (location(s), code, key[2], self.precision.display(s.value), m.target,
                           m.quantity if m.target else "", output_unit, state if m.status in ISSUES else category,
-                          s.unit or "미제공")
+                          s.unit or (rule.input_unit if rule else "") or "미제공")
             for col, text in enumerate(values):
                 if item.text(col) != text:
                     item.setText(col, text)
@@ -840,7 +863,7 @@ class Translator(QWidget):
         node = self.tree.currentItem()
         prefix = node.data(0, ROLE) if node else ()
         visible = self.tree_keys.get(prefix, set())
-        words = self.search.text().casefold().split()
+        words = search_words(self.search.text())
         category = self.filter.currentText() if self.filter.currentIndex() else ""
         total = 0
         for key, item in self.items.items():
@@ -871,7 +894,7 @@ class Translator(QWidget):
         self.filtered_button.setVisible(bool(self.mode and 0 < total < len(self.rows) and not same_as_mapped))
         self.filtered_button.setText(f"현재 목록 ({total:,}개)")
         if self.mode and category == "매핑 완료" and not count:
-            self.empty.setText("매핑 완료된 태그가 없습니다. ‘태그 매핑’에서 항목을 지정하거나 매핑 JSON을 불러오세요.")
+            self.empty.setText("매핑 완료된 태그가 없습니다. ‘태그 매핑’에서 현장 정의서를 열거나 저장한 JSON을 불러오세요.")
         else:
             self.empty.setText("조건에 맞는 태그가 없습니다.")
         self.empty.setVisible(not total)
@@ -906,7 +929,7 @@ class Translator(QWidget):
         item = self.items[key]
         node = self.tree.currentItem()
         prefix = node.data(0, ROLE) if node else ()
-        path = location(sample, prefix, self.search.text().casefold().split(), full=True)
+        path = location(sample, prefix, search_words(self.search.text()), full=True)
         name = item.text(7 if self.mode else 1)
         original = str(sample.value) if sample.value is not None else "—"
         if type(sample.value) is float and sample.value == 0:
@@ -915,7 +938,10 @@ class Translator(QWidget):
         if sample.unit:
             value += "   ·   " + ("서버 제공" if sample.server_unit else "수신기 지정")
         elif (rule := self.rules.get(key)) and rule.unit:
-            value += f"   ·   직접 지정 {rule.unit}"
+            source = rule.input_unit or rule.unit
+            value = f"{original}  {source}   ·   " + ("정의서" if rule.reference else "직접 지정")
+            if source != rule.unit:
+                value += f" → {rule.unit}"
         if self.mode and sample.quality:
             value += f"   ·   {sample.quality}"
         values = (f"{name}    ·    {path}", value, key[2], key[1])
@@ -932,7 +958,8 @@ class Translator(QWidget):
         values = ("", "", "", "")
         self.update_source()
         self.unitless.setChecked(False)
-        self.inputs[2].setPlaceholderText("")
+        self.input_unit.clear()
+        self.inputs[2].setPlaceholderText("원본 단위 유지")
         if self.snapshot and self.current in self.rows:
             key = self.current
             sample, rule = self.snapshot.tags[key], self.rules.get(key)
@@ -940,10 +967,7 @@ class Translator(QWidget):
             if rule:
                 values = (rule.target, rule.quantity, rule.unit, rule.description)
                 self.unitless.setChecked(rule.unitless and not sample.unit.strip())
-            if sample.unit:
-                self.inputs[2].setPlaceholderText("수신 단위 유지")
-            else:
-                self.inputs[2].setPlaceholderText("미확인")
+            self.input_unit.setText(sample.unit or (rule.input_unit if rule else ""))
             if m.status == "Mapping changed":
                 self.message("경로, 자료형 또는 단위가 바뀌었습니다. 원본 정보를 확인한 뒤 다시 적용하세요.", True)
         for field, value in zip(self.inputs, values):
@@ -998,18 +1022,24 @@ class Translator(QWidget):
         try:
             target, quantity, unit, desc = (f.text() for f in self.inputs)
             unitless = self.unitless.isVisibleTo(self) and self.unitless.isChecked()
+            source = "" if unitless else self.input_unit.text().strip()
+            if not source and unit and not unitless:
+                raise ValueError("원본 단위를 먼저 입력하세요. 같은 단위로 표시할 때는 출력 단위를 비웁니다.")
             rule = make_rule(self.snapshot.tags[key], target, quantity, "" if unitless else unit, desc,
-                             unitless=unitless)
+                             unitless=unitless, input_unit=source)
             if any(k != key and (m.target, m.quantity) == rule.output for k, m in self.rows.items()):
                 raise ValueError(f"{rule.target} / {rule.quantity}에 이미 연결한 태그가 있습니다.")
-            updated = self.rules | {key: rule}
+            checked = self.review_definition_changes({key: rule})
+            if checked is None:
+                return
+            updated = self.rules | checked
             validate(self.snapshot.source, updated)
         except ValueError as exc:
             self.message(exc, True)
             return
         self.replace_rules(updated)
         if not rule.unit and not rule.unitless:
-            self.message("단위를 입력하거나 ‘단위 없음’을 선택해야 값이 표시됩니다.", True)
+            self.message("원본 단위를 입력하거나 ‘단위 없음’을 선택해야 값이 표시됩니다.", True)
         else:
             self.message(f"{key[2]}  →  {rule.target} / {rule.quantity}  {rule.unit}")
 
@@ -1091,6 +1121,8 @@ class Translator(QWidget):
         if rule.excluded:
             return "제외"
         unit = rule.unit or ("단위 없음" if rule.unitless else "단위 미확인")
+        if rule.input_unit and rule.input_unit != unit:
+            unit = f"{rule.input_unit} → {unit}"
         return f"{rule.target} / {rule.quantity}  {unit}" + (f"  ·  {rule.description}" if rule.description else "")
 
     def changes(self, updated, missing, changed):
@@ -1162,6 +1194,9 @@ class Translator(QWidget):
             return
         note = ("적용한 뒤 새 JSON 파일로 저장하세요." if cross else
                 "현재 매핑을 교체합니다. 파일에만 있는 태그는 설정에 남습니다.")
+        updated = self.review_definition_changes(updated)
+        if updated is None:
+            return
         if not self.confirm_import("매핑 설정 확인", endpoint, updated, missing, changed, "불러오기", note):
             return
         if cross:
@@ -1172,6 +1207,9 @@ class Translator(QWidget):
             self.message("현재 서버 주소로 매핑을 적용했습니다. 새 JSON으로 저장하세요.")
         else:
             self.remember(name)
+            self.saved_rules = rules.copy()
+            self.dirty = self.rules != rules
+            self.controls()
             self.message(f"{Path(name).name} 불러오기 완료")
 
     def export(self, mapping, visible=False, mapped=False):
@@ -1203,6 +1241,55 @@ class Translator(QWidget):
         self.message(f"{path.name} 저장 완료" + ("    ·    녹색 열을 채운 뒤 ‘매핑표 편집 (Excel)’에서 불러오세요."
                                                if mapping else f" · {len(rows):,}개"))
 
+    def open_definitions(self):
+        if not self.ready():
+            return
+        name, _ = QFileDialog.getOpenFileName(self, "현장 태그 정의서 열기", "", "Excel (*.xlsx)")
+        if not name or not self.snapshot:
+            return
+        layout = self.layout_key
+        try:
+            dialog = DefinitionDialog(self, name, self.snapshot, self.rules)
+        except Exception as exc:
+            self.message(f"정의서를 읽지 못했습니다. {exc}", True)
+            return
+        try:
+            if not dialog.exec() or dialog.updated is None:
+                return
+            if not self.snapshot or layout != self.layout_key:
+                self.message("수신 태그가 변경됐습니다. 다시 대조하세요.", True)
+                return
+            self.replace_rules(dialog.updated)
+            self.search.clear()
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+            self.filter.setCurrentIndex(0)
+            self.message(f"정의서 대조 · {dialog.accept_count:,}개 적용" +
+                         ("    설정을 보관하려면 JSON 저장을 누르세요." if self.dirty else ""))
+        finally:
+            dialog.deleteLater()
+
+    def review_definition_changes(self, entries):
+        checked, changes = {}, []
+        layout = self.layout_key
+        for key, rule in entries.items():
+            previous = self.rules.get(key)
+            ref = previous.reference if previous else ()
+            sample = self.snapshot.tags.get(key)
+            if ref and sample:
+                diff = difference(rule, ref, sample)
+                if diff and rule != previous:
+                    changes.append(f"{sample.path_text}   {key[2]}\n{diff}")
+                rule = replace(rule, reference=ref)
+            checked[key] = rule
+        if changes:
+            if not self.ask("정의서와 다른 매핑", f"정의서와 다른 태그 {len(changes)}개를 확인하세요. (정의서 → 입력값)",
+                            "차이 확인 후 적용", "\n\n".join(changes)):
+                return None
+            if not self.snapshot or self.layout_key != layout:
+                self.message("수신 태그가 바뀌었습니다. 다시 확인하세요.", True)
+                return None
+        return checked
+
     def import_excel(self):
         if not self.ready():
             return
@@ -1214,6 +1301,9 @@ class Translator(QWidget):
             entries = report.entries
             if not entries:
                 self.message(f"반영할 태그가 없습니다. USDA에 없음 {len(report.missing)}개 · 원본 확인 필요 {len(report.changed)}개", True)
+                return
+            entries = self.review_definition_changes(entries)
+            if entries is None:
                 return
             updated = self.rules | entries
             self.check_import(entries, updated)

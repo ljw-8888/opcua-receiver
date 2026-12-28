@@ -7,7 +7,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-FORMAT = "opcua.tag-map/1"
+LEGACY_FORMAT = "opcua.tag-map/1"
+FORMAT = "opcua.tag-map/2"
 
 
 def signature(sample, paths=None):
@@ -29,13 +30,15 @@ class Rule:
     route_signatures: tuple[str, ...] = ()
     excluded: bool = False
     unitless: bool = False
+    input_unit: str = ""
+    reference: tuple[str, ...] = ()  # definition target, quantity, original unit
 
     @property
     def output(self):
         return self.target, self.quantity
 
     def matches(self, sample):
-        if not self.excluded and not compatible(sample, self.unit):
+        if not self.excluded and not compatible(sample, self.unit, self.input_unit):
             return False
         if self.signature == signature(sample):
             return True
@@ -53,11 +56,18 @@ def unit_conflict(sample):
             bool(sample.server_unit.strip() and sample.server_unit.strip() != sample.unit.strip()))
 
 
-def compatible(sample, unit):
+def units_match(source, output):
+    return (source == output or
+            (source.casefold() in ("fraction", "percent") and output == "%"))
+
+
+def compatible(sample, unit, input_unit=""):
     if unit_conflict(sample):
         return False
     source = sample.unit.strip()
-    return not source or source == unit or (source.casefold() in ("fraction", "percent") and unit == "%")
+    if source and input_unit and source != input_unit:
+        return False
+    return not (source or input_unit) or units_match(source or input_unit, unit)
 
 
 def make_exclusion(sample, description=""):
@@ -65,19 +75,26 @@ def make_exclusion(sample, description=""):
     return Rule("", "", "", description.strip(), signature(sample), routes, excluded=True)
 
 
-def make_rule(sample, target, quantity, unit="", description="", *, unitless=False):
+def make_rule(sample, target, quantity, unit="", description="", *, unitless=False, input_unit="", reference=()):
     target, quantity, unit, description = (v.strip() for v in (target, quantity, unit, description))
     if not target or not quantity:
         raise ValueError("대상과 측정 항목을 모두 입력하세요.")
     if unit_conflict(sample):
         raise ValueError("서버 단위와 수신기 단위가 다릅니다. 수신기에서 단위를 확인하세요.")
-    if unitless and (unit or sample.unit.strip()):
+    input_unit = input_unit.strip()
+    if unitless and (unit or input_unit or sample.unit.strip()):
         raise ValueError("단위가 있는 항목은 ‘단위 없음’으로 지정할 수 없습니다.")
-    unit = unit or sample.unit.strip()
-    if not compatible(sample, unit):
-        raise ValueError(f"수신 단위가 {sample.unit}입니다. 단위 변경으로 값이 환산되지는 않습니다.")
+    if input_unit and sample.unit.strip() and sample.unit.strip() != input_unit:
+        raise ValueError(f"원본 단위 {input_unit}와 수신 단위 {sample.unit}가 다릅니다.")
+    source = sample.unit.strip() or input_unit
+    unit = unit or source
+    if not source and unit == "%":
+        raise ValueError("원본 단위를 먼저 입력하세요. 0~1 비율은 fraction, 0~100 백분율은 %입니다.")
+    if not compatible(sample, unit, input_unit):
+        raise ValueError(f"{source} → {unit} 환산을 지원하지 않습니다.")
     routes = tuple(sorted(signature(sample, (p,)) for p in sample.paths)) if len(sample.paths) > 1 else ()
-    return Rule(target, quantity, unit, description, signature(sample), routes, unitless=unitless)
+    return Rule(target, quantity, unit, description, signature(sample), routes, unitless=unitless,
+                input_unit=input_unit if not sample.unit.strip() else "", reference=tuple(reference))
 
 
 def validate(source, rules):
@@ -88,7 +105,10 @@ def validate(source, rules):
         if (not all(isinstance(v, str) for v in (rule.target, rule.quantity, rule.unit, rule.description, rule.signature))
                 or any(not isinstance(v, str) or len(v) != 64 for v in rule.route_signatures)
                 or type(rule.excluded) is not bool or type(rule.unitless) is not bool
-                or (rule.unitless and rule.unit) or len(rule.signature) != 64):
+                or not isinstance(rule.input_unit, str)
+                or (rule.reference and (len(rule.reference) != 3 or not all(isinstance(v, str) for v in rule.reference)))
+                or (rule.input_unit and not units_match(rule.input_unit, rule.unit))
+                or (rule.unitless and (rule.unit or rule.input_unit)) or len(rule.signature) != 64):
             raise ValueError("매핑 설정에 잘못된 항목이 있습니다.")
         if rule.excluded:
             if rule.target or rule.quantity or rule.unit or rule.unitless:
@@ -105,7 +125,9 @@ def save_rules(path, source, rules):
     validate(source, rules)
     entries = [dict(namespace_uri=uri, identifier=node, **asdict(rule))
                for (_, uri, node), rule in sorted(rules.items())]
-    data = dict(format=FORMAT, source=source, rules=entries)
+    # An older reader would label a raw fraction as % without multiplying it.
+    version = FORMAT if any(r.input_unit or r.reference for r in rules.values()) else LEGACY_FORMAT
+    data = dict(format=version, source=source, rules=entries)
     path = Path(path)
     if path.suffix.lower() != ".json":
         raise ValueError("매핑 설정은 .json 파일로 저장하세요.")
@@ -122,7 +144,7 @@ def read_rules(path):
     if path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("매핑 파일 크기가 32 MB를 넘습니다.")
     data = json.loads(path.read_text(encoding="utf-8-sig"))
-    if not isinstance(data, dict) or data.get("format") != FORMAT or not isinstance(data.get("rules"), list):
+    if not isinstance(data, dict) or data.get("format") not in (LEGACY_FORMAT, FORMAT) or not isinstance(data.get("rules"), list):
         raise ValueError("Translator에서 저장한 매핑 설정(.json)을 선택하세요. 수신 태그 목록은 수신기에서 엽니다.")
     source = data.get("source")
     if not isinstance(source, str) or not source.strip():
@@ -136,9 +158,12 @@ def read_rules(path):
             routes = row.get("route_signatures", [])
             if not isinstance(routes, list):
                 raise ValueError("매핑 설정의 경로 정보가 올바르지 않습니다.")
+            ref = row.get("reference", [])
+            if not isinstance(ref, list):
+                raise ValueError("태그 정의서 대조 정보를 확인하세요.")
             rules[key] = Rule(row["target"], row["quantity"], row["unit"], row["description"],
                               row["signature"], tuple(routes), row.get("excluded", False),
-                              row.get("unitless", False))
+                              row.get("unitless", False), row.get("input_unit", ""), tuple(ref))
         except (TypeError, KeyError) as exc:
             raise ValueError("매핑 설정에 잘못된 행이 있습니다.") from exc
     validate(source, rules)

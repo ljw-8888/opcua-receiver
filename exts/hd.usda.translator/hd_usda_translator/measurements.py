@@ -73,17 +73,21 @@ def _readings(snapshot, status, rules=None):
             yield Measurement("", "", None, "", state, sample.quality, sample.received_at,
                               "raw", uri, identifier)
             continue
-        fmt = "percent" if rule.unit == "%" and sample.unit.casefold() in ("fraction", "percent") else "raw"
+        original = sample.unit.strip() or rule.input_unit
+        fmt = "percent" if rule.unit == "%" else "raw"
         if unit_conflict(sample):
             value, state = None, "Check unit"
         elif not rule.matches(sample):
             value, state = None, "Mapping changed"
+        elif not original and rule.unit == "%":
+            value, state = None, "Unit unknown"
         elif not rule.unit and not rule.unitless:
             value, state = None, "Unit unknown"
         elif status != "Live":
             value, state = None, status
         else:
-            value, _, state = current_reading(sample, status, fmt)
+            reading = replace(sample, unit=original) if fmt == "percent" and rule.input_unit else sample
+            value, _, state = current_reading(reading, status, fmt)
         yield Measurement(rule.target, rule.quantity, value, rule.unit, state, sample.quality,
                           sample.received_at, fmt, uri, identifier)
 

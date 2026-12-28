@@ -29,3 +29,14 @@ def korea_time(value):
         return dt.astimezone(KST).isoformat(sep=" ", timespec="milliseconds")
     except (ValueError, OverflowError, TypeError):
         return ""
+
+@lru_cache(maxsize=256)
+def search_words(query):
+    """Accept copied browse paths. Keep literal URI and NodeId tokens intact."""
+    words = []
+    for part in query.casefold().split():
+        if re.match(r"^(?:ns=\d+;)?[isgb]=|^[a-z][a-z0-9+.-]*:", part):
+            words.append(part)
+        else:
+            words.extend(p for p in re.split(r"[/›>→\\]+", part) if p)
+    return tuple(words)

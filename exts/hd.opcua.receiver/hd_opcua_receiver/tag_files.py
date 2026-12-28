@@ -126,8 +126,32 @@ def load_selection(path, endpoint):
         key = address_key(row["namespace_uri"], row["node_id"])
         if key in records:
             raise ValueError("Duplicate tag")
+        for route in row["routes"]:
+            if (not isinstance(route, list) or len(route) < 2
+                    or any(not isinstance(n, list) or len(n) != 4 or
+                           any(not isinstance(field, str) for field in n) for n in route)
+                    or route[-1][:2] != [row["namespace_uri"], row["node_id"]]):
+                raise ValueError("Invalid tag route")
         records[key] = row
     return records
+
+
+async def browse_selection(receiver, records, progress=None):
+    """Follow saved ancestors only if seen while browsing from Objects.
+
+    No NodeId from the imported document is submitted directly to the server.
+    """
+    catalog, client = receiver.catalog, receiver.client
+    if not client or not catalog or catalog.client is not client:
+        raise ValueError("서버 항목 조회 후 다시 시도하세요.")
+    requested = {tuple(part[:2]) for row in records.values()
+                 for route in row["routes"] for part in route[:-1]}
+    if requested:
+        await catalog.scan(recursive=True, revisit=requested, progress=progress)
+    if catalog is not receiver.catalog or client is not receiver.client:
+        raise ValueError("서버 연결이 변경되었습니다.")
+    return {identity for key in catalog.failures if key in catalog.info
+            if (identity := (catalog.info[key]["namespace_uri"], catalog.info[key]["identifier"])) in requested}
 
 
 async def check_selection(receiver, records, registered=None):
