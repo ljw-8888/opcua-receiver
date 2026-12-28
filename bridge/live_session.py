@@ -9,6 +9,7 @@ from threading import Thread
 
 from bridge_engine import memory_snapshot
 from clock_sync import ServerClock, Timing, publish_time
+from subscription_info import SubscriptionCapture
 from hd_usda_translator.measurements import translate
 from receiver import Receiver, address_key, validate_endpoint, validate_security, utc_now
 from tag_files import apply_override, browse_selection, check_selection
@@ -45,6 +46,8 @@ def complete_branch(catalog, node):
 
 class LiveReceiver(Receiver):
     """Own the UA client, its mutable browse graph and the conversion inputs."""
+    queue_size = 1
+
     def __init__(self, diagnostics, lost):
         super().__init__(on_session_lost=self.lost, diagnostics=diagnostics)
         self.notify_lost = lost
@@ -57,6 +60,7 @@ class LiveReceiver(Receiver):
         self.ready_selection = None
         self.clock = None
         self.pending_times = {}
+        self.subscription_info = None
 
     def update_view(self):
         # The UI may browse its copy while the worker is modifying the live catalog.
@@ -65,6 +69,7 @@ class LiveReceiver(Receiver):
             self.view = self.token, tags, catalog, self.browse_note
 
     def lost(self):
+        self.subscription_info = None
         if self.clock:
             self.clock.stop()
             self.clock = None
@@ -76,6 +81,7 @@ class LiveReceiver(Receiver):
         self.notify_lost()
 
     async def _subscribe(self, client, subscription):
+        self.subscription_info = None
         if self.token is None:
             self.clock = ServerClock(self.diagnostics)
             self.clock.start(client.uaclient.session)
@@ -85,17 +91,26 @@ class LiveReceiver(Receiver):
         self.preparing = True
         self.samples.clear()
         self.pending_times.clear()
+        settings = SubscriptionCapture()
         try:
-            sub = await super()._subscribe(client, subscription)
+            with settings.observe(client.uaclient.session):
+                sub = await super()._subscribe(client, subscription)
         finally:
             self.preparing = False
         if revision == self._revision:
+            if self.selected:
+                self.subscription_info = settings.report(self)
+                if self.diagnostics:
+                    self.diagnostics.record(f"구독 요청값  샘플링 {self.sampling_ms} ms  발행 {self.publishing_ms} ms  큐 {self.queue_size}개")
+                    for line in self.subscription_info.diagnostics():
+                        self.diagnostics.record(line)
             self.ready_selection = self.selection
             self.update_view()
             self.samples_changed()
         return sub
 
     def configure(self, selection, keys, overrides, rules):
+        self.subscription_info = None
         self.selection, self.overrides, self.rules = selection, overrides, rules
         self.ready_selection = None
         self.frame = None
@@ -252,6 +267,15 @@ class BridgeReceiver:
     @property
     def subscription_count(self):
         return self.worker.subscription_count if self.worker else 0
+
+    @property
+    def subscription_info(self):
+        worker = self.worker
+        if worker and worker.state == "Connected" and self.selection is not None:
+            info = worker.subscription_info
+            if info and info.selection is self.selection:
+                return info
+        return None
 
     def connect(self, url, options):
         if self.task and not self.task.done():

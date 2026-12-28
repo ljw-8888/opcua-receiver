@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout, QGroupBox
     QVBoxLayout, QWidget)
 
 from live_session import BridgeReceiver
+from subscription_view import SubscriptionView
 import receiver_gui as rx
 import gui as tr
 from project import load_project, save_project
@@ -239,6 +240,8 @@ class Bridge(rx.Panel):
         self.project_info = tr.label("", "caption")
         self.project_info.setWordWrap(True)
         server.addWidget(self.project_info)
+        self.subscription = SubscriptionView()
+        server.addWidget(self.subscription)
         server.addStretch()
         self.open_project.setToolTip("연결 전에 서버 주소와 수신 목록, 매핑 설정을 불러옵니다.")
         self.save_project.setToolTip("서버 주소, 보안 방식, 선택 태그와 매핑을 함께 저장합니다. 비밀번호는 저장하지 않습니다.")
@@ -300,6 +303,10 @@ class Bridge(rx.Panel):
             self.editor.message("변경한 항목을 적용하거나 입력을 취소하세요.", True)
             return
         mapping = index in (self.MAPPING, self.RESULTS)
+        if index == self.SERVER:
+            self.subscription.refresh(self.receiver.subscription_info)
+        else:
+            self.subscription.toggle.setChecked(False)
         self.pages.setCurrentIndex((0, 1, 2, 2, 3)[index])
         self.note.setVisible(not mapping)
         if mapping:
@@ -460,6 +467,7 @@ class Bridge(rx.Panel):
         now = time.monotonic()
         receiver = self.receiver
         receiver.pull()
+        self.subscription.refresh(receiver.subscription_info)
         state = receiver.state
         transition = self.connection_seen != state
         self.connection_seen = state

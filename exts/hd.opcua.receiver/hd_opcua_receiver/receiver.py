@@ -135,6 +135,10 @@ async def read_metadata(node):
 
 
 class Receiver:
+    publishing_ms = 250
+    sampling_ms = 200
+    queue_size = 10
+
     def __init__(self, on_session_lost=None, diagnostics=None, *, restore_selected_only=False):
         self._on_session_lost = on_session_lost
         self._restore_selected_only = restore_selected_only
@@ -393,14 +397,15 @@ class Receiver:
                 self.heartbeat_error = str(exc)
         if not nodes:
             return None
-        subscription = await client.create_subscription(250, self)
+        subscription = await client.create_subscription(self.publishing_ms, self)
         try:
             node_list = list(nodes.values())
             start, batch_size = 0, 64
             while start < len(node_list):
                 batch = node_list[start:start + batch_size]
                 try:
-                    handles = await subscription.subscribe_data_change(batch, queuesize=10, sampling_interval=200)
+                    handles = await subscription.subscribe_data_change(
+                        batch, queuesize=self.queue_size, sampling_interval=self.sampling_ms)
                 except ua.UaStatusCodeError as exc:
                     if exc.code == ua.StatusCodes.BadTooManyOperations and len(batch) > 1:
                         batch_size = max(1, len(batch) // 2)

@@ -64,11 +64,17 @@ def exercise(p, endpoint, book, out):
     with closing(load_workbook(book, read_only=True)) as wb:
         expected = {row[2]: row for row in list(wb["태그 정의"].values)[1:]}
     n = len(expected)
+    view = p.subscription
+    assert not view.toggle.isChecked() and not view.body.isVisible() and not view.details.isVisible()
+    click(view.toggle)
+    assert [cell.text() for cell in view.requested] == ["200 ms", "250 ms", "1"]
+    assert all(cell.text() == "—" for cell in view.applied) and not view.details.isEnabled()
     p.set_field("endpoint", endpoint)
     click(p.controls["connect"])
     wait(lambda: p.groups.topLevelItemCount() and p.groups.topLevelItem(0).childCount() and not p.busy)
     root = p.groups.topLevelItem(0)
     print("Connected", p.state.text(), [root.child(i).text(0) for i in range(root.childCount())])
+    assert view.info is None
     branch = next(root.child(i) for i in range(root.childCount()) if root.child(i).text(0) == "D07")
     p.groups.setCurrentItem(branch)
     wait(lambda: not p.busy)
@@ -87,7 +93,27 @@ def exercise(p, endpoint, book, out):
     e = p.editor
     wait(lambda: len(e.rows) == n and all(s.quality == "Good" for s in e.snapshot.tags.values()))
     print("Received", p.state.text(), p.scope.text())
+    assert not view.isVisible() and view.dialog is None
     capture(p, out / "tags.png")
+    p.nav.setCurrentIndex(p.SERVER)
+    assert not view.toggle.isChecked()
+    click(view.toggle)
+    wait(lambda: view.info and view.info.count == n)
+    initial_info = view.info
+    assert [cell.text() for cell in view.applied] == list(view.info.summary())
+    assert all(i.sampling is not None and i.queue is not None for i in view.info.items)
+    print("Applied", view.info.summary(), view.count.text())
+    capture(p, out / "subscription.png")
+    click(view.details)
+    dialog = view.dialog
+    assert dialog.table.topLevelItemCount() == n
+    dialog.search.setText("i=32041")
+    assert sum(not dialog.table.topLevelItem(i).isHidden() for i in range(n)) == 1
+    dialog.search.clear()
+    capture(dialog, out / "subscription-tags.png")
+    click(view.toggle)
+    assert not dialog.isVisible() and not view.body.isVisible()
+    capture(p, out / "subscription-closed.png")
     p.nav.setCurrentIndex(p.MAPPING)
     assert not e.rules and all(m.status == "Unmapped" for m in p.get_latest_measurements())
     blank, edited = out/"blank.xlsx", out/"filled.xlsx"
@@ -136,6 +162,8 @@ def exercise(p, endpoint, book, out):
     p.save_diagnostics(out/"diagnostics.txt")
     text = (out/"diagnostics.txt").read_text(encoding="utf-8-sig")
     assert "수신 → 변환" in text and "송신 → 변환 (보정)" in text and "송신 → 결과 표" in text
+    assert "구독 요청값  샘플링 200 ms  발행 250 ms  큐 1개" in text
+    assert all(line in text for line in initial_info.diagnostics())
     previous = p.get_latest_measurements()
     # Do not pump Qt or its asyncio loop. The UA thread must still publish.
     time.sleep(2.2)
@@ -209,13 +237,17 @@ def exercise(p, endpoint, book, out):
     print("Excel periodic save PASS")
     click(p.controls["pause_receiving"])
     wait(lambda: not p.get_latest_measurements())
+    wait(lambda: view.info is None)
+    assert not view.details.isEnabled() and all(cell.text() == "—" for cell in view.applied)
     wait(lambda: p.run_button.isEnabled(), 3)
     click(p.run_button)
     wait(lambda: len(p.get_latest_measurements()) == n and all(m.status=="Live" for m in p.get_latest_measurements()))
     p.nav.setCurrentIndex(p.SERVER)
+    assert view.info is not initial_info and view.info.count == n
     click(p.controls["disconnect"])
     wait(lambda: p.controls["connect"].isEnabled() and not p.get_latest_measurements())
     assert not p.receiver.clock_message
+    assert view.info is None
     pump(.3)
     open_file(p.open_project, project)
     assert p.get("endpoint") == endpoint and len(e.rules) == n
@@ -228,6 +260,8 @@ def exercise(p, endpoint, book, out):
     wait(lambda: len(p.get_latest_measurements())==n and all(m.status=="Live" for m in p.get_latest_measurements()))
     wait(lambda: p.receiver.worker.clock.current is not None)
     print("Restart clock", p.receiver.clock_message)
+    wait(lambda: view.info and view.info.count == n)
+    print("Restored subscription", view.info.summary())
     print("Restart and project restore PASS", len(p.chosen), len(e.rules))
 
 
