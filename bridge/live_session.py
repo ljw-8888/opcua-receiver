@@ -1,12 +1,14 @@
 """Bridge I/O and conversion run on one asyncio thread. No Qt objects cross to it."""
 import asyncio
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
+import time
 from threading import Thread
 
 from bridge_engine import memory_snapshot
+from clock_sync import ServerClock, Timing, publish_time
 from hd_usda_translator.measurements import translate
 from receiver import Receiver, address_key, validate_endpoint, validate_security, utc_now
 from tag_files import apply_override, browse_selection, check_selection
@@ -22,6 +24,7 @@ class Frame:
     raw: list
     converted: dict
     error: str = ""
+    timings: dict = field(default_factory=dict)
 
 
 def complete_branch(catalog, node):
@@ -52,6 +55,8 @@ class LiveReceiver(Receiver):
         self.pending_frame = None
         self.preparing = False
         self.ready_selection = None
+        self.clock = None
+        self.pending_times = {}
 
     def update_view(self):
         # The UI may browse its copy while the worker is modifying the live catalog.
@@ -60,6 +65,10 @@ class LiveReceiver(Receiver):
             self.view = self.token, tags, catalog, self.browse_note
 
     def lost(self):
+        if self.clock:
+            self.clock.stop()
+            self.clock = None
+        self.pending_times.clear()
         self.view = self.token = None
         self.frame = None
         self.ready_selection = None
@@ -68,11 +77,14 @@ class LiveReceiver(Receiver):
 
     async def _subscribe(self, client, subscription):
         if self.token is None:
+            self.clock = ServerClock(self.diagnostics)
+            self.clock.start(client.uaclient.session)
             self.token = object()
             self.update_view()
         revision = self._revision
         self.preparing = True
         self.samples.clear()
+        self.pending_times.clear()
         try:
             sub = await super()._subscribe(client, subscription)
         finally:
@@ -93,6 +105,33 @@ class LiveReceiver(Receiver):
     def remap(self, rules):
         self.rules = rules
         self.samples_changed()
+
+    def _accept_node(self, address, dv):
+        # Unit verification can defer acceptance to a different task. Keep the
+        # publication paired with that exact DataValue, never the next one.
+        tag = self._node_tags.get(address)
+        if tag and tag["identifier"] in self._unit_nodes:
+            self.pending_times[tag["identifier"]] = dv, publish_time.get()
+        super()._accept_node(address, dv)
+
+    def _accept_sample(self, tag, dv):
+        key = tag["identifier"]
+        if key not in self.selected:
+            return
+        sent = publish_time.get()
+        if key in self._unit_nodes:
+            pending = self.pending_times.get(key)
+            sent = None
+            if pending and pending[0] is dv:
+                sent = self.pending_times.pop(key)[1]
+        received = datetime.now(timezone.utc)
+        tick = time.perf_counter()
+        clock = self.clock.at(received.timestamp(), tick) if self.clock else None
+        if clock and sent and (received - sent).total_seconds() - clock.offset < -max(.010, clock.rtt):
+            self.clock.recheck()
+            clock = None
+        super()._accept_sample(tag, dv)
+        self.samples[key]["arrival"] = sent, clock, received, tick
 
     def _set_metadata(self, tag, kind, unit, prop):
         changed = tag.get("data_type") != kind or tag.get("server_unit") != unit
@@ -125,17 +164,28 @@ class LiveReceiver(Receiver):
             status = "Live" if self.state == "Connected" else self.state
             measurements = translate(snapshot, status, self.rules)
             stamp = datetime.now(timezone.utc)
+            ready = time.perf_counter()
             # Keep each tag's own conversion time when only a different tag changed.
             previous = self.frame
             converted = {}
+            timings = {}
             for key, sample in snapshot.tags.items():
+                # Remapping an old value must not count as extra transmission time.
+                raw_key = address_key(*key[1:])
+                origin = self.samples.get(raw_key)
+                if sample.state == "Current" and origin and "arrival" in origin:
+                    if (previous and previous.timings and key in previous.timings
+                            and previous.samples.get(raw_key) is origin):
+                        timings[key] = previous.timings[key]
+                    else:
+                        timings[key] = Timing(*origin["arrival"], ready)
                 if (previous and not previous.error and previous.rules is self.rules
                         and previous.snapshot.tags.get(key) == sample):
                     converted[key] = previous.converted[key]
                 else:
                     converted[key] = stamp
             self.frame = Frame(self.selection, self.rules, snapshot, measurements,
-                               self.samples.copy(), raw, converted)
+                               self.samples.copy(), raw, converted, timings=timings)
         except Exception as exc:
             logging.exception("Bridge conversion failed")
             self.frame = Frame(self.selection, self.rules, None, (), self.samples.copy(), raw, {},
@@ -191,6 +241,13 @@ class BridgeReceiver:
     @property
     def connections(self):
         return self.worker.connections if self.worker else 0
+
+    @property
+    def clock_message(self):
+        clock = self.worker.clock if self.worker and self.state == "Connected" else None
+        if clock:
+            return clock.message
+        return "서버 시각 확인 중" if self.state == "Connected" else ""
 
     @property
     def subscription_count(self):

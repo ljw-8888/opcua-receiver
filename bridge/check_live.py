@@ -126,9 +126,13 @@ def exercise(p, endpoint, book, out):
     assert not list(out.glob("*.usda"))
     pump(1.15)
     assert "PC 수신" in e.timing.text() and "변환" in e.timing.text()
+    wait(lambda: "송신 → 결과 표" in e.timing.text(), 6)
+    assert p.receiver.worker.clock.current and "시계 차이 보정" in e.timing.text()
+    print("Clock comparison", p.receiver.clock_message, e.timing.text())
     capture(p, out/"results.png")
     p.save_diagnostics(out/"diagnostics.txt")
-    assert "수신 → 변환" in (out/"diagnostics.txt").read_text(encoding="utf-8-sig")
+    text = (out/"diagnostics.txt").read_text(encoding="utf-8-sig")
+    assert "수신 → 변환" in text and "송신 → 변환 (보정)" in text and "송신 → 결과 표" in text
     previous = p.get_latest_measurements()
     # Do not pump Qt or its asyncio loop. The UA thread must still publish.
     time.sleep(2.2)
@@ -208,6 +212,7 @@ def exercise(p, endpoint, book, out):
     p.nav.setCurrentIndex(p.SERVER)
     click(p.controls["disconnect"])
     wait(lambda: p.controls["connect"].isEnabled() and not p.get_latest_measurements())
+    assert not p.receiver.clock_message
     pump(.3)
     open_file(p.open_project, project)
     assert p.get("endpoint") == endpoint and len(e.rules) == n
@@ -218,6 +223,8 @@ def exercise(p, endpoint, book, out):
     wait(lambda: p.run_button.isEnabled(), 3)
     click(p.run_button)
     wait(lambda: len(p.get_latest_measurements())==n and all(m.status=="Live" for m in p.get_latest_measurements()))
+    wait(lambda: p.receiver.worker.clock.current is not None)
+    print("Restart clock", p.receiver.clock_message)
     print("Restart and project restore PASS", len(p.chosen), len(e.rules))
 
 

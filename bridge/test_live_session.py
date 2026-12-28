@@ -1,10 +1,12 @@
 """Publication and lifetime tests without a GUI or an OPC UA server."""
 import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from live_session import LiveReceiver, complete_branch
+from clock_sync import publish_time
 from asyncua import ua
 from receiver import address_key
 from hd_usda_translator.mapping import make_rule
@@ -53,14 +55,17 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
     async def test_edit_lost_connection_and_stop(self):
         r = self.r
         original = r.rules
+        times = r.frame.timings.copy()
         r.remap({})
         await asyncio.sleep(0)
+        self.assertEqual(times, r.frame.timings)
         self.assertEqual({m.status for m in r.frame.measurements}, {"Unmapped"})
         r.remap(original)
         await asyncio.sleep(0)
         self.assertEqual({m.status for m in r.frame.measurements}, {"Live"})
         r.state = "Reconnecting"
         r.lost()
+        self.assertFalse(r.frame.timings)
         self.assertTrue(all(m.value is None and m.status=="Reconnecting" for m in r.frame.measurements))
         r.configure(None, set(), {}, {})
         await asyncio.sleep(0)
@@ -77,6 +82,25 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         r._set_metadata(r.tags[0], "Double", "m", None)
         await asyncio.sleep(0)
         self.assertIsNone(r.frame.measurements[0].value)
+
+    async def test_deferred_unit_check_preserves_notification_time(self):
+        r = self.r
+        tag = r.tags[0]
+        k = tag["identifier"]
+        r._node_tags["one"] = tag
+        r._unit_nodes[k] = object()
+        dv = ua.DataValue(ua.Variant(.75))
+        sent = datetime.now(timezone.utc) - timedelta(milliseconds=7)
+        token = publish_time.set(sent)
+        try:
+            r._accept_node("one", dv)
+        finally:
+            publish_time.reset(token)
+        r._accept_sample(*r._pending_units.pop(k))
+        await asyncio.sleep(0)
+        key = (r.url, tag["namespace_uri"], tag["node_id"])
+        self.assertEqual(r.frame.timings[key].sent, sent)
+        self.assertEqual(r.frame.snapshot.tags[key].value, .75)
 
     def test_cache_only_complete_branches(self):
         c = SimpleNamespace(cancelled=False, truncated=False, failures={},

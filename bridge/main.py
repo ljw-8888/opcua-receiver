@@ -7,7 +7,6 @@ from statistics import median
 from pathlib import Path
 import sys
 import time
-from datetime import datetime
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import Qt, QTimer, QSettings
@@ -53,6 +52,7 @@ class LiveEditor(tr.Translator):
         self.project_label = ""
         self.project_rules = None
         self.frame = None
+        self.shown = {}
         self.originals = {}
         super().__init__()
         self.setStyleSheet(tr.STYLE)
@@ -72,6 +72,7 @@ class LiveEditor(tr.Translator):
         self.save_json.setToolTip("현재 매핑만 별도 JSON 파일로 내보냅니다. 프로젝트는 변경되지 않습니다.")
         self.save_json.menu().actions()[0].setText("다른 이름으로 내보내기…")
         self.timing = tr.label("", "caption")
+        self.timing.setWordWrap(True)
         self.timing.hide()
         self.layout().addWidget(self.timing)
         self.controls()
@@ -105,23 +106,41 @@ class LiveEditor(tr.Translator):
         super().update_source()
         if not hasattr(self, "timing"):
             return
-        self.timing.hide()
-        if not self.frame or self.current not in self.frame.converted:
+        self.show_timing()
+
+    def show_timing(self):
+        key = self.current
+        t = self.frame.timings.get(key) if self.frame else None
+        if not t:
+            self.timing.hide()
             return
-        row = self.frame.snapshot.tags[self.current]
-        if not row.received_at or row.state != "Current":
-            return
-        converted = self.frame.converted[self.current]
-        elapsed = (converted - datetime.fromisoformat(row.received_at)).total_seconds() * 1000
+
         def stamp(value):
-            return tr.korea_time(value)[11:23] or "—"
-        server = self.frame.samples.get(rx.address_key(*self.current[1:]), {}).get("server_timestamp")
-        self.timing.setText(f"KST (시계 차이 미보정)     원본 {stamp(row.source_timestamp)}     서버 기록 {stamp(server)}"
-                            f"     PC 수신 {stamp(row.received_at)}     변환 {stamp(converted)}"
-                            f"     수신 후 {elapsed:.0f} ms")
-        self.timing.setToolTip("원본과 서버 기록은 장비와 서버가 제공한 시각입니다. PC와 시계가 다를 수 있습니다."
-                               "\n서버 기록은 송신 시각과 다를 수 있습니다. 수신 후 경과 시간은 PC 기준입니다."
-                               "\n매핑을 바꾸면 마지막 수신값에 새 규칙을 적용한 시각이 표시됩니다.")
+            return (tr.korea_time(value)[11:23] if value else "") or "—"
+
+        row = self.frame.snapshot.tags[key]
+        server = self.frame.samples[rx.address_key(*key[1:])].get("server_timestamp")
+        shown = self.shown.get(key)
+        parts = [f"PC 수신 → 변환  {t.process_ms:.1f} ms"]
+        if t.from_send(t.accepted) is not None:
+            parts.insert(0, f"송신 → PC 수신  {t.from_send(t.accepted):.1f} ms")
+            parts.append(f"송신 → 변환  {t.from_send(t.converted):.1f} ms")
+            if self.mode and shown and shown[0] is t:
+                parts.append(f"송신 → 결과 표  {t.from_send(shown[1]):.1f} ms")
+            parts.append(f"시계 차이 보정  {t.clock.offset:+.3f}초")
+        elif not t.sent:
+            parts.append("서버 송신 시각 미제공")
+        elif not t.clock:
+            parts.append("수신 당시 시계 차이 미확인")
+        else:
+            parts.append("송신 지연 추정 불가")
+        times = (f"KST     원본 {stamp(row.source_timestamp)}     서버 기록 {stamp(server)}"
+                 f"     송신 {stamp(t.sent)}     PC 수신 {stamp(row.received_at)}"
+                 f"     변환 {stamp(self.frame.converted[key])}")
+        self.timing.setText(times + "\n" + "      ".join(parts))
+        self.timing.setToolTip("시각은 각 장비의 기록입니다. 송신 시각에 시계 차이(PC − 서버)를 더해 지연을 추정합니다."
+                               "\n지연은 해당 값을 처음 처리한 기준입니다. 매핑을 수정해도 지연이 늘어나지 않습니다."
+                               "\n결과 표는 변환 결과 탭을 열어 둔 동안 표 데이터를 갱신한 시점입니다.")
         self.timing.show()
 
     def refresh(self, snapshot, measurements=None):
@@ -141,6 +160,7 @@ class LiveEditor(tr.Translator):
     def clear_live(self, keep_mapping=True):
         keep = (self.source, self.rules, self.mapping_path, self.saved_rules, self.dirty, self.recent_path)
         self.frame = None
+        self.shown.clear()
         self.timing.hide()
         if keep_mapping:
             self.original_tags()
@@ -215,6 +235,9 @@ class Bridge(rx.Panel):
         server.addWidget(connection)
         address = QGridLayout(connection)
         transfer(self.tabs.widget(0).layout(), address, {0, 1})
+        self.clock_info = tr.label("", "caption")
+        self.clock_info.setToolTip("서버 응답으로 시계 차이를 추정해 송신 지연 계산에만 반영합니다.")
+        address.addWidget(self.clock_info, 2, 0, 1, address.columnCount())
         address.setColumnStretch(1, 1)
         self.fields["endpoint"].returnPressed.connect(self.controls["connect"].click)
         self.security = QGroupBox("보안 및 인증")
@@ -402,12 +425,17 @@ class Bridge(rx.Panel):
 
     def save_diagnostics(self, path):
         frame = self.receiver.frame
-        if frame and not frame.error:
-            times = [((frame.converted[key] - datetime.fromisoformat(s.received_at)).total_seconds() * 1000)
-                     for key, s in frame.snapshot.tags.items() if s.received_at and s.state == "Current"]
-            if times:
-                self.diagnostics.record(f"각 태그의 마지막 수신 → 변환 (PC 시계, 매핑 재적용 포함)  "
-                                        f"{len(times)}개  중앙값 {median(times):.1f} ms  최대 {max(times):.1f} ms")
+        if frame and frame.timings:
+            self.diagnostics.record(f"태그별 최신값 지연 추정  {self.receiver.clock_message}")
+            def log_times(label, values):
+                times = [v for v in values if v is not None]
+                if times:
+                    self.diagnostics.record(f"{label}  {len(times)}개  중앙값 {median(times):.1f} ms  최대 {max(times):.1f} ms")
+            timings = frame.timings.values()
+            log_times("PC 수신 → 변환", (t.process_ms for t in timings))
+            log_times("송신 → PC 수신 (보정)", (t.from_send(t.accepted) for t in timings))
+            log_times("송신 → 변환 (보정)", (t.from_send(t.converted) for t in timings))
+            log_times("송신 → 결과 표 (보정, 마지막 표시)", (t.from_send(at) for t, at in self.editor.shown.values()))
         super().save_diagnostics(path)
 
     def draw(self, frame):
@@ -416,8 +444,23 @@ class Bridge(rx.Panel):
         if frame is self.editor.frame:
             return
         first = self.editor.snapshot is None
+        previous = self.editor.frame.timings if self.editor.frame else {}
         self.editor.frame = frame
         self.editor.refresh(frame.snapshot, frame.measurements)
+        # Count only new values while the results table is open. Opening the tab
+        # later or reapplying a mapping must not add operator wait time.
+        if self.nav.currentIndex() == self.RESULTS and self.editor.isVisible():
+            now = time.perf_counter()
+            shown = self.editor.shown
+            self.editor.shown = {
+                k: shown[k] if k in shown and shown[k][0] is t else (t, now)
+                for k, t in frame.timings.items()
+                if (previous.get(k) is not t or k in shown) and self.editor.rows[k].status == "Live"
+                and not self.editor.items[k].isHidden()
+            }
+            self.editor.show_timing()
+        else:
+            self.editor.shown.clear()
         if first:
             if not self.editor.rules:
                 self.editor.message("‘매핑 Excel 만들기’로 양식을 받거나 작성한 Excel 또는 매핑 JSON을 가져오세요.")
@@ -436,6 +479,8 @@ class Bridge(rx.Panel):
         changed = frame is not None and frame is not self.editor.frame and now >= self.next_draw
         if now >= self.next_status or transition or (changed and self.nav.currentIndex() == self.TAGS):
             self.next_status = now + .5
+            self.clock_info.setText(receiver.clock_message)
+            self.clock_info.setVisible(state == "Connected")
             if self.browser_client is not receiver.client:
                 self.reset_browser()
             self.sync_tree()
@@ -458,7 +503,7 @@ class Bridge(rx.Panel):
             if self.save_status.text().startswith(("저장 실패", "파일 저장 중지:", "다른 수신기")):
                 recording = "   ·   저장 오류"
             self.state.setText("변환 오류" if self.conversion_error else f"{label}   ·   {detail}" + recording)
-        if frame and (now >= self.next_draw or transition):
+        if frame and (changed or transition):
             self.next_draw = now + .12
             try:
                 self.draw(frame)
