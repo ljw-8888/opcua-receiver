@@ -170,6 +170,7 @@ class Receiver:
         self.heartbeat_at = None
         self.stale_seconds = 6.0
         self._revision = 0
+        self._selection_changed = asyncio.Event()
 
     def connect(self, url, security=None):
         if self.task and not self.task.done():
@@ -197,6 +198,10 @@ class Receiver:
         self.selected = identifiers
         self._previous_samples = {k: v for k, v in self._previous_samples.items() if k in self.selected}
         self._revision += 1
+        self._selection_changed.set()
+
+    def samples_changed(self):
+        """Hook for consumers that publish immediately after data or quality changes."""
 
     def set_heartbeat(self, text, namespace_uri='', seconds=6):
         if text.strip():
@@ -340,6 +345,7 @@ class Receiver:
                     if unit is None or not unit.StatusCode.is_good() or not unit.Value:
                         self.samples[key] = {"quality": "UnitUnavailable", "value": None}
                         self._previous_samples.pop(key, None)
+                        self.samples_changed()
                         continue
                     self._set_metadata(tag, tag["data_type"], _unit_text(unit.Value.Value), prop)
                     if dv is not None:
@@ -471,6 +477,7 @@ class Receiver:
                                     if verifier:
                                         verifier.cancel()
                                         await asyncio.gather(verifier, return_exceptions=True)
+                                    self._selection_changed.clear()
                                     requested_revision = self._revision
                                     if self.diagnostics:
                                         self.diagnostics.subscribing(len(self.selected))
@@ -479,7 +486,10 @@ class Receiver:
                                     if self.diagnostics:
                                         self.diagnostics.subscribed(self.subscription_count, self.samples)
                                     revision = requested_revision
-                                await asyncio.sleep(0.5)
+                                try:
+                                    await asyncio.wait_for(self._selection_changed.wait(), .5)
+                                except asyncio.TimeoutError:
+                                    pass
                                 await client.check_connection()
                         finally:
                             if verifier:
@@ -538,6 +548,7 @@ class Receiver:
         }
         if self.diagnostics and self.diagnostics.awaiting_sample:
             self.diagnostics.first_sample(dv.StatusCode.name)
+        self.samples_changed()
 
     def _accept_node(self, address, dv):
         if address == self._heartbeat_node:

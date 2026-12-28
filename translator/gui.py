@@ -673,11 +673,15 @@ class Translator(QWidget):
         if snapshot is not self.snapshot or self.status != publication_status(snapshot, 10) or resuming:
             self.refresh(snapshot)
 
-    def refresh(self, snapshot):
+    def refresh(self, snapshot, measurements=None):
         self.snapshot = snapshot
         if not self.paused:
-            self.status = publication_status(snapshot, 10)
-        self.rows = preview(snapshot, self.status, self.rules)
+            if measurements is None:
+                self.status = publication_status(snapshot, 10)
+            else:
+                self.status = "Live" if snapshot.connection == "Connected" else snapshot.connection
+        self.rows = (preview(snapshot, self.status, self.rules) if measurements is None
+                     else {(snapshot.source, m.namespace_uri, m.identifier): m for m in measurements})
         self.receiving = {k: receive_issue(s, self.rows[k].status) if self.status == "Live" else ""
                           for k, s in snapshot.tags.items()}
         active = self.status == "Live" and not self.paused and not self.resuming
@@ -1114,9 +1118,18 @@ class Translator(QWidget):
         if path:
             self.write_json(path, backup)
 
+    def original_tags(self):
+        if not self.snapshot:
+            return {}
+        return {key: dict(browse_name=s.browse_name, display_name=s.server_name,
+                          paths=[[part.name for part in path] for path in s.paths],
+                          data_type=s.data_type, server_unit=s.server_unit)
+                for key, s in self.snapshot.tags.items()
+                if key in self.rules and self.rules[key].matches(s)}
+
     def write_json(self, path, backup=False):
         try:
-            save_rules(path, self.source, self.rules)
+            save_rules(path, self.source, self.rules, originals=self.original_tags())
         except Exception as exc:
             self.message(f"매핑을 저장하지 못했습니다. {exc}", True)
             return

@@ -32,7 +32,12 @@ def save_project(path, endpoint, mode, auth, tags, overrides, rules):
     with TemporaryDirectory(dir=path.parent) as tmp:
         selection, mapping = Path(tmp) / "tags.json", Path(tmp) / "rules.json"
         save_selection(selection, endpoint, tags, overrides)
-        save_rules(mapping, endpoint, rules)
+        original = {(endpoint, tag["namespace_uri"], tag["node_id"]): dict(
+            browse_name=tag.get("browse_name", ""), display_name=tag.get("server_display_name", ""),
+            data_type=tag.get("data_type", ""), server_unit=tag.get("server_unit", ""),
+            paths=[[part["display_name"] or part["browse_name"] or part["identifier"]
+                    for part in path] for path in tag.get("paths", ())]) for tag in tags}
+        save_rules(mapping, endpoint, rules, originals=original)
         data = dict(format=FORMAT, endpoint=endpoint, mode=mode, auth=auth,
                     selection=json.loads(selection.read_text("utf-8")),
                     mapping=json.loads(mapping.read_text("utf-8")))

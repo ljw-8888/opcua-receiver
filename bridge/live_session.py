@@ -1,0 +1,319 @@
+"""Bridge I/O and conversion run on one asyncio thread. No Qt objects cross to it."""
+import asyncio
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import logging
+from threading import Thread
+
+from bridge_engine import memory_snapshot
+from hd_usda_translator.measurements import translate
+from receiver import Receiver, address_key, validate_endpoint, validate_security, utc_now
+from tag_files import apply_override, browse_selection, check_selection
+
+
+@dataclass(frozen=True)
+class Frame:
+    selection: object
+    rules: dict
+    snapshot: object
+    measurements: tuple
+    samples: dict
+    raw: list
+    converted: dict
+    error: str = ""
+
+
+def complete_branch(catalog, node):
+    """A page cached by a single click does not imply its subtree is complete."""
+    if not catalog or catalog.cancelled or catalog.truncated:
+        return False
+    seen, pending = set(), [node]
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        if key not in catalog.children or key in catalog.failures:
+            return False
+        seen.add(key)
+        pending.extend(catalog.children[key])
+    return True
+
+
+class LiveReceiver(Receiver):
+    """Own the UA client, its mutable browse graph and the conversion inputs."""
+    def __init__(self, diagnostics, lost):
+        super().__init__(on_session_lost=self.lost, diagnostics=diagnostics)
+        self.notify_lost = lost
+        self.view = self.frame = self.token = None
+        self.selection = None
+        self.overrides = {}
+        self.rules = {}
+        self.pending_frame = None
+        self.preparing = False
+        self.ready_selection = None
+
+    def update_view(self):
+        # The UI may browse its copy while the worker is modifying the live catalog.
+        if self.client is not None and self.token is not None:
+            tags, catalog = deepcopy((self.tags, self.catalog), {id(self.client): self.token})
+            self.view = self.token, tags, catalog, self.browse_note
+
+    def lost(self):
+        self.view = self.token = None
+        self.frame = None
+        self.ready_selection = None
+        self.publish()
+        self.notify_lost()
+
+    async def _subscribe(self, client, subscription):
+        if self.token is None:
+            self.token = object()
+            self.update_view()
+        revision = self._revision
+        self.preparing = True
+        self.samples.clear()
+        try:
+            sub = await super()._subscribe(client, subscription)
+        finally:
+            self.preparing = False
+        if revision == self._revision:
+            self.ready_selection = self.selection
+            self.update_view()
+            self.samples_changed()
+        return sub
+
+    def configure(self, selection, keys, overrides, rules):
+        self.selection, self.overrides, self.rules = selection, overrides, rules
+        self.ready_selection = None
+        self.frame = None
+        self.samples.clear()
+        self.select(keys)
+
+    def remap(self, rules):
+        self.rules = rules
+        self.samples_changed()
+
+    def _set_metadata(self, tag, kind, unit, prop):
+        changed = tag.get("data_type") != kind or tag.get("server_unit") != unit
+        super()._set_metadata(tag, kind, unit, prop)
+        if changed and not self.preparing and tag["identifier"] in self.selected:
+            self.samples_changed()
+
+    def samples_changed(self):
+        # All callbacks from one UA notification run before this queued callback.
+        if (self.selected and self.ready_selection is self.selection
+                and not self.preparing and self.pending_frame is None):
+            self.pending_frame = asyncio.get_running_loop().call_soon(self.publish)
+
+    def publish(self):
+        if self.pending_frame is not None:
+            self.pending_frame.cancel()
+            self.pending_frame = None
+        if (not self.selected or self.preparing
+                or (self.state == "Connected" and self.ready_selection is not self.selection)):
+            return
+        raw = []
+        try:
+            raw = self.snapshot(for_excel=True)
+            rows = []
+            for original in raw:
+                row = original.copy()
+                apply_override(row, self.overrides.get(address_key(row["namespace_uri"], row["identifier"])))
+                rows.append(row)
+            snapshot = memory_snapshot(self.url, self.state, rows)
+            status = "Live" if self.state == "Connected" else self.state
+            measurements = translate(snapshot, status, self.rules)
+            stamp = datetime.now(timezone.utc)
+            # Keep each tag's own conversion time when only a different tag changed.
+            previous = self.frame
+            converted = {}
+            for key, sample in snapshot.tags.items():
+                if (previous and not previous.error and previous.rules is self.rules
+                        and previous.snapshot.tags.get(key) == sample):
+                    converted[key] = previous.converted[key]
+                else:
+                    converted[key] = stamp
+            self.frame = Frame(self.selection, self.rules, snapshot, measurements,
+                               self.samples.copy(), raw, converted)
+        except Exception as exc:
+            logging.exception("Bridge conversion failed")
+            self.frame = Frame(self.selection, self.rules, None, (), self.samples.copy(), raw, {},
+                               str(exc) or type(exc).__name__)
+
+    async def verify(self, records, registered, progress):
+        failed = await browse_selection(self, records, progress)
+        checked = await check_selection(self, records, registered)
+        return failed, checked
+
+
+class BridgeReceiver:
+    """GUI adapter. Only immutable publications and copies of the catalog reach Qt."""
+    def __init__(self, ui, diagnostics, wake):
+        self.ui = ui
+        self.diagnostics = diagnostics
+        self.wake = wake
+        self.loop = asyncio.new_event_loop()
+        self.thread = Thread(target=self._serve, name="OPC UA", daemon=True)
+        self.thread.start()
+        self.worker = self.task = self.client = self.catalog = self._view = None
+        self.selection = None
+        self.rules = {}
+        self.url = self.browse_note = ""
+        self.tags = []
+        self.samples = {}
+        self.selected = set()
+        self.force_scan = False
+
+    def _serve(self):
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_forever()
+        finally:
+            tasks = asyncio.all_tasks(self.loop)
+            for task in tasks:
+                task.cancel()
+            self.loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+            self.loop.run_until_complete(self.loop.shutdown_asyncgens())
+            self.loop.run_until_complete(self.loop.shutdown_default_executor())
+            self.loop.close()
+
+    def close(self):
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join()
+
+    @property
+    def state(self):
+        if not self.worker:
+            return "Disconnected"
+        return self.worker.state
+
+    @property
+    def connections(self):
+        return self.worker.connections if self.worker else 0
+
+    @property
+    def subscription_count(self):
+        return self.worker.subscription_count if self.worker else 0
+
+    def connect(self, url, options):
+        if self.task and not self.task.done():
+            raise ValueError("먼저 연결을 해제하세요.")
+        self.url = validate_endpoint(url)
+        security = validate_security(options)
+        worker = self.worker = LiveReceiver(self.diagnostics, lambda: self.ui.call_soon_threadsafe(self.wake))
+        worker.state = "Connecting"
+        self.tags, self.samples, self.selected = [], {}, set()
+        self.selection = self.client = self.catalog = self._view = None
+
+        async def serve():
+            worker.connect(url, security)
+            await worker.task
+        self.task = asyncio.run_coroutine_threadsafe(serve(), self.loop)
+
+    async def disconnect(self):
+        if self.worker:
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(self.worker.disconnect(), self.loop))
+            try:
+                await asyncio.wrap_future(self.task)
+            except asyncio.CancelledError:
+                pass
+            self.worker = self.client = self.catalog = self._view = None
+            self.selection = None
+            self.selected.clear()
+            self.samples = {}
+
+    def select(self, keys, overrides=None, rules=None):
+        keys = set(keys)
+        if not keys and not self.selected:
+            return
+        if not keys.issubset(t["identifier"] for t in self.tags):
+            raise ValueError("서버에서 태그를 다시 조회하세요.")
+        self.selected = keys
+        self.samples = {}
+        self.selection = object() if keys else None
+        self.rules = rules if rules is not None else {}
+        if self.worker:
+            self.loop.call_soon_threadsafe(self.worker.configure, self.selection, keys.copy(),
+                                           deepcopy(overrides or {}), self.rules)
+
+    def remap(self, rules):
+        if self.selected and self.rules is not rules:
+            self.rules = rules
+            self.loop.call_soon_threadsafe(self.worker.remap, rules)
+
+    @property
+    def frame(self):
+        worker = self.worker
+        frame = worker.frame if worker else None
+        if (frame and frame.selection is self.selection and self.selection is not None
+                and frame.rules is self.rules):
+            if frame.snapshot and frame.snapshot.connection == "Connected" and worker.state != "Connected":
+                return None
+            return frame
+        return None
+
+    def pull(self):
+        view = self.worker.view if self.worker else None
+        if view is not self._view:
+            self._view = view
+            if view:
+                self.client, self.tags, self.catalog, self.browse_note = view
+            else:
+                self.client = self.catalog = None
+        frame = self.frame
+        if frame:
+            self.samples = frame.samples
+        elif self.state != "Connected":
+            self.samples = {}
+
+    def snapshot(self, *, for_excel=False):
+        worker = self.worker
+        frame = worker.frame if worker else None
+        if not frame or frame.selection is not self.selection:
+            return []
+        stamp = utc_now()
+        return [dict(row, saved_at=stamp) for row in frame.raw]
+
+    async def _request(self, method, *args, progress=None, **kwargs):
+        worker, token = self.worker, self.client
+        if not worker or token is None:
+            raise ValueError("서버에 연결하세요.")
+        if progress:
+            # The callback touches widgets; ignore queued progress after cancellation.
+            task = asyncio.current_task()
+            def report(*values):
+                if not task.done() and not task.cancelling() and self.client is token:
+                    progress(*values)
+            kwargs["progress"] = lambda *values: self.ui.call_soon_threadsafe(report, *values)
+
+        async def work():
+            if worker.token is not token:
+                raise ValueError("서버 연결이 변경되었습니다.")
+            try:
+                return await getattr(worker, method)(*args, **kwargs)
+            finally:
+                if worker.token is token:
+                    worker.update_view()
+                    if worker.selected:
+                        worker.samples_changed()
+        try:
+            return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(work(), self.loop))
+        finally:
+            self.pull()
+
+    async def browse(self, node, *, recursive, progress, metadata):
+        if recursive and not self.force_scan and complete_branch(self.catalog, node):
+            self.browse_note = "기존 조회 결과 사용"
+            return self.catalog.scope(node, True)
+        self.force_scan = False
+        return await self._request("browse", node, recursive=recursive, progress=progress, metadata=metadata)
+
+    async def verify(self, records, registered, progress):
+        return await self._request("verify", records, deepcopy(registered), progress=progress)
+
+    async def add_node(self, text, namespace_uri):
+        return await self._request("add_node", text, namespace_uri)
+
+    async def metadata(self, keys):
+        return await self._request("metadata", set(keys))

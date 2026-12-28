@@ -3,9 +3,11 @@ import asyncio
 import json
 import logging
 import os
+from statistics import median
 from pathlib import Path
 import sys
 import time
+from datetime import datetime
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import Qt, QTimer, QSettings
@@ -14,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout, QGroupBox
     QHBoxLayout, QLabel, QMessageBox, QPushButton, QStackedWidget, QTabBar,
     QVBoxLayout, QWidget)
 
-from bridge_engine import capture, memory_snapshot
+from live_session import BridgeReceiver
 import receiver_gui as rx
 import gui as tr
 from project import load_project, save_project
@@ -46,7 +48,12 @@ def configure(app, directory=None):
 
 class LiveEditor(tr.Translator):
     """Reuse the editor and its exact mapping/review/export logic without a file watcher."""
-    def __init__(self):
+    def __init__(self, receiver):
+        self.receiver = receiver
+        self.project_label = ""
+        self.project_rules = None
+        self.frame = None
+        self.originals = {}
         super().__init__()
         self.setStyleSheet(tr.STYLE)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -61,19 +68,68 @@ class LiveEditor(tr.Translator):
         self.template_button.setToolTip("수신 태그와 현재 매핑을 Excel 양식에 채웁니다.")
         self.empty.setText("수신 태그를 선택하고 수신을 시작하세요.")
         self.live.setText("수신 대기")
-        self.latest = ()
-        self.project_label = ""
+        self.open_json.setText("매핑 JSON 가져오기")
+        self.save_json.setToolTip("현재 매핑만 별도 JSON 파일로 내보냅니다. 프로젝트는 변경되지 않습니다.")
+        self.save_json.menu().actions()[0].setText("다른 이름으로 내보내기…")
+        self.timing = tr.label("", "caption")
+        self.timing.hide()
+        self.layout().addWidget(self.timing)
+        self.controls()
 
     def controls(self):
         super().controls()
-        if getattr(self, "project_label", "") and not self.mapping_path:
-            self.map_name.setText(self.project_label + ("   ·   변경됨" if self.dirty else ""))
+        self.save_json.setText("매핑 JSON 내보내기")
+        names = []
+        if self.project_label:
+            names.append(self.project_label + (" (변경됨)" if self.rules != self.project_rules else ""))
+        if self.mapping_path:
+            names.append(self.mapping_path.name + (" (내보내기 전)" if self.dirty else ""))
+        if not names and self.source:
+            names.append("새 매핑" + (" (저장 전)" if self.dirty else ""))
+        self.map_name.setText("   |   ".join(names))
 
-    def refresh(self, snapshot):
-        # Live snapshots use the same translate() function as the standalone editor.
-        super().refresh(snapshot)
+    def discard(self):
+        if not self.form_dirty and self.project_rules == self.rules:
+            return True
+        return super().discard()
+
+    def original_tags(self):
+        self.originals.update(super().original_tags())
+        return self.originals
+
+    def message(self, text, error=False):
+        super().message(str(text).replace("설정을 보관하려면 ‘JSON 저장’을 누르세요.",
+                                         "‘프로젝트 저장’으로 수신 목록과 매핑을 함께 저장할 수 있습니다."), error)
+
+    def update_source(self):
+        super().update_source()
+        if not hasattr(self, "timing"):
+            return
+        self.timing.hide()
+        if not self.frame or self.current not in self.frame.converted:
+            return
+        row = self.frame.snapshot.tags[self.current]
+        if not row.received_at or row.state != "Current":
+            return
+        converted = self.frame.converted[self.current]
+        elapsed = (converted - datetime.fromisoformat(row.received_at)).total_seconds() * 1000
+        def stamp(value):
+            return tr.korea_time(value)[11:23] or "—"
+        server = self.frame.samples.get(rx.address_key(*self.current[1:]), {}).get("server_timestamp")
+        self.timing.setText(f"KST (시계 차이 미보정)     원본 {stamp(row.source_timestamp)}     서버 기록 {stamp(server)}"
+                            f"     PC 수신 {stamp(row.received_at)}     변환 {stamp(converted)}"
+                            f"     수신 후 {elapsed:.0f} ms")
+        self.timing.setToolTip("원본과 서버 기록은 장비와 서버가 제공한 시각입니다. PC와 시계가 다를 수 있습니다."
+                               "\n서버 기록은 송신 시각과 다를 수 있습니다. 수신 후 경과 시간은 PC 기준입니다."
+                               "\n매핑을 바꾸면 마지막 수신값에 새 규칙을 적용한 시각이 표시됩니다.")
+        self.timing.show()
+
+    def refresh(self, snapshot, measurements=None):
+        # Edits and undo/redo take effect even if the server value stays constant.
+        if measurements is None:
+            self.receiver.remap(self.rules)
+        super().refresh(snapshot, measurements)
         self.table.show()
-        self.latest = tuple(self.rows.values()) if snapshot.publishing else ()
         stamp = tr.korea_time(snapshot.published_at)[11:19]
         label = "변환 시각" if self.status == "Live" else tr.LIVE.get(self.status, self.status)
         self.live.setText(f"{label}   {stamp} KST")
@@ -84,10 +140,15 @@ class LiveEditor(tr.Translator):
 
     def clear_live(self, keep_mapping=True):
         keep = (self.source, self.rules, self.mapping_path, self.saved_rules, self.dirty, self.recent_path)
-        self.latest = ()
+        self.frame = None
+        self.timing.hide()
+        if keep_mapping:
+            self.original_tags()
         self.reset_file()
         if not keep_mapping:
             self.project_label = ""
+            self.project_rules = None
+            self.originals.clear()
         if keep_mapping:
             (self.source, self.rules, self.mapping_path, self.saved_rules, self.dirty, self.recent_path) = keep
         self.empty.setText("수신 태그를 선택하고 수신을 시작하세요.")
@@ -114,9 +175,10 @@ class Bridge(rx.Panel):
         self.resize(1350, 810)
         self.project = None
         self.restore_pending = False
-        self.next_frame = self.next_status = 0
+        self.next_draw = self.next_status = 0
         self.connection_seen = None
-        self.editor = LiveEditor()
+        self.receiver = BridgeReceiver(loop, self.diagnostics, self._wake_writer.set)
+        self.editor = LiveEditor(self.receiver)
         layout = self.layout()
         layout.setSpacing(10)
         header = layout.itemAt(0).layout()
@@ -177,6 +239,10 @@ class Bridge(rx.Panel):
         tools = QHBoxLayout()
         self.endpoint_label = tr.label("", "caption")
         tools.addWidget(self.endpoint_label, 1)
+        self.reload_branch = QPushButton("하위 태그 새로고침")
+        self.reload_branch.setToolTip("선택한 경로를 서버에서 다시 조회합니다.")
+        self.reload_branch.clicked.connect(self.rescan)
+        tools.addWidget(self.reload_branch)
         self.manual = QPushButton("태그 직접 등록")
         self.manual.setCheckable(True)
         self.manual.toggled.connect(self.show_manual)
@@ -242,7 +308,8 @@ class Bridge(rx.Panel):
         self.save_project.setEnabled(connected and bool(self.chosen) and not self.busy and not self.editor.form_dirty)
         self.run_button.setEnabled(connected and bool(self.chosen) and not active and not self.busy)
         self.run_button.setText(f"{len(self.chosen):,}개 수신 시작" if self.chosen and not active else "수신 시작")
-        self.controls["start"].setEnabled(active and connected and not self.recording)
+        self.controls["start"].setEnabled(active and connected and not self.recording and bool(self.receiver.frame))
+        self.reload_branch.setEnabled(connected and not self.busy and self.groups.currentItem() is not None)
         self.controls["start"].setText("파일 저장 시작")
         self.fold.hide()
         self.preview_button.hide()
@@ -279,6 +346,14 @@ class Bridge(rx.Panel):
         self.restore_pending = bool(self.project and self.project.endpoint == self.receiver.url)
         self.next_status = 0
 
+    def rescan(self):
+        if not self.busy and self.groups.currentItem() is not None:
+            self.receiver.force_scan = True
+            self.begin_browse(self.groups.currentItem(), True)
+
+    async def verify_list(self, records, progress):
+        return await self.receiver.verify(records, self.registrations.get(self.receiver.url), progress)
+
     def reset_browser(self):
         super().reset_browser()
         if self.browser_client and not self.receiver.selected and self.nav.currentIndex() == self.SERVER:
@@ -289,14 +364,13 @@ class Bridge(rx.Panel):
             return
         self.active_manual = self.manual_selection.copy()
         self.paused_samples = None
-        self.receiver.samples.clear()
-        self.receiver.select(self.chosen)
+        self.receiver.select(self.chosen, self.active_manual, self.editor.rules)
         self.editor.source = self.receiver.url
         if self.editor.rules:
             self.note.setText("저장된 매핑을 대조합니다. ‘변환 결과’에서 측정값과 상태를 확인하세요.")
         else:
             self.note.setText("‘태그 매핑’에서 매핑 Excel을 만들거나 저장한 JSON을 불러오세요.")
-        self.next_status = self.next_frame = 0
+        self.next_status = self.next_draw = 0
         self.sync_tree()
 
     def start(self):
@@ -323,19 +397,30 @@ class Bridge(rx.Panel):
         self.update_controls()
 
     def get_latest_measurements(self):
-        return self.editor.latest
+        frame = self.receiver.frame
+        return frame.measurements if frame else ()
 
-    def publish(self):
-        receiver = self.receiver
-        if not receiver.selected:
+    def save_diagnostics(self, path):
+        frame = self.receiver.frame
+        if frame and not frame.error:
+            times = [((frame.converted[key] - datetime.fromisoformat(s.received_at)).total_seconds() * 1000)
+                     for key, s in frame.snapshot.tags.items() if s.received_at and s.state == "Current"]
+            if times:
+                self.diagnostics.record(f"각 태그의 마지막 수신 → 변환 (PC 시계, 매핑 재적용 포함)  "
+                                        f"{len(times)}개  중앙값 {median(times):.1f} ms  최대 {max(times):.1f} ms")
+        super().save_diagnostics(path)
+
+    def draw(self, frame):
+        if frame.error:
+            raise ValueError(frame.error)
+        if frame is self.editor.frame:
             return
-        rows = capture(receiver, self.active_manual)
-        snapshot = memory_snapshot(receiver.url, receiver.state, rows)
         first = self.editor.snapshot is None
-        self.editor.refresh(snapshot)
+        self.editor.frame = frame
+        self.editor.refresh(frame.snapshot, frame.measurements)
         if first:
             if not self.editor.rules:
-                self.editor.message("‘매핑 Excel 만들기’로 양식을 받거나 작성한 Excel 또는 JSON을 불러오세요.")
+                self.editor.message("‘매핑 Excel 만들기’로 양식을 받거나 작성한 Excel 또는 매핑 JSON을 가져오세요.")
             self.update_controls()
 
     def tick(self):
@@ -343,10 +428,13 @@ class Bridge(rx.Panel):
             return
         now = time.monotonic()
         receiver = self.receiver
+        receiver.pull()
         state = receiver.state
         transition = self.connection_seen != state
         self.connection_seen = state
-        if now >= self.next_status or transition:
+        frame = receiver.frame
+        changed = frame is not None and frame is not self.editor.frame and now >= self.next_draw
+        if now >= self.next_status or transition or (changed and self.nav.currentIndex() == self.TAGS):
             self.next_status = now + .5
             if self.browser_client is not receiver.client:
                 self.reset_browser()
@@ -370,10 +458,10 @@ class Bridge(rx.Panel):
             if self.save_status.text().startswith(("저장 실패", "파일 저장 중지:", "다른 수신기")):
                 recording = "   ·   저장 오류"
             self.state.setText("변환 오류" if self.conversion_error else f"{label}   ·   {detail}" + recording)
-        if receiver.selected and (now >= self.next_frame or transition):
-            self.next_frame = now + 1
+        if frame and (now >= self.next_draw or transition):
+            self.next_draw = now + .12
             try:
-                self.publish()
+                self.draw(frame)
                 if self.conversion_error:
                     self.conversion_error = ""
                     self.editor.message("변환을 재개했습니다.")
@@ -381,7 +469,7 @@ class Bridge(rx.Panel):
             except Exception as exc:
                 logging.exception("Conversion")
                 self.conversion_error = str(exc)
-                self.editor.latest = ()
+                self.editor.frame = None
                 self.editor.table.hide()
                 self.editor.message(f"변환 중지   {exc}", True)
                 self.note.setText(f"변환 중지   {exc}")
@@ -412,6 +500,7 @@ class Bridge(rx.Panel):
                 self.set_field(field, getattr(project, field))
             self.editor.source = project.endpoint
             self.editor.project_label = "프로젝트   " + Path(path).name
+            self.editor.project_rules = project.rules.copy()
             self.editor.rules = project.rules
             self.editor.saved_rules = project.rules.copy()
             self.editor.suggestions()
@@ -447,8 +536,7 @@ class Bridge(rx.Panel):
                      tags, self.manual_selection, self.editor.rules)
         self.project = load_project(path)
         self.editor.project_label = "프로젝트   " + path.name
-        self.editor.saved_rules = self.editor.rules.copy()
-        self.editor.dirty = False
+        self.editor.project_rules = self.editor.rules.copy()
         self.editor.controls()
         self.project_info.setText(f"{path.name}   ·   수신 태그 {len(tags):,}개   ·   매핑 설정 {len(self.editor.rules):,}개")
         text = f"{path.name} 저장 완료   ·   서버 설정, 수신 태그 {len(tags):,}개, 매핑 설정 {len(self.editor.rules):,}개"
@@ -467,7 +555,10 @@ class Bridge(rx.Panel):
         for task in list(self.pending):
             task.cancel()
         await asyncio.gather(*list(self.pending), return_exceptions=True)
-        await self.disconnect()
+        try:
+            await self.disconnect()
+        finally:
+            self.receiver.close()
         await self.preview.shutdown()
         self.editor.pool.shutdown(wait=True, cancel_futures=True)
 
@@ -476,8 +567,6 @@ def run():
     if sys.platform == "win32":
         from ctypes import windll
         windll.shell32.SetCurrentProcessExplicitAppUserModelID("OPCUA.DataBridge")
-    # Qt timers must continue to service the UA session inside modal file dialogs.
-    QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     app = QApplication([])
     configure(app)
     with asyncio.Runner() as runner:

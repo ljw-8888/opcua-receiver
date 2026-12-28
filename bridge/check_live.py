@@ -13,6 +13,8 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import main as b
 from hd_usda_translator.telemetry import read_snapshot
 from hd_usda_translator.measurements import translate
+from receiver import address_key
+from tag_files import apply_override
 from openpyxl import load_workbook
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "kit-tools"))
@@ -24,15 +26,16 @@ def compare(panel, path, cycles):
     writer = b.rx.UsdaOutput(path, period=1)
     count = Counter()
     for _ in range(cycles):
-        rows = b.capture(panel.receiver, panel.active_manual)
-        with patch.object(b, "capture", return_value=rows):
-            panel.publish()
-        memory = panel.get_latest_measurements()
+        frame = panel.receiver.frame
+        memory = frame.measurements
+        rows = [row.copy() for row in frame.raw]
+        for row in rows:
+            apply_override(row, panel.active_manual.get(address_key(row["namespace_uri"], row["identifier"])))
         writer.save(panel.receiver.url, "Connected", True, rows)
         snapshot = read_snapshot(path)
         file_rows = translate(snapshot, "Live", editor.rules)
         assert memory == file_rows, [(a,b) for a,b in zip(memory,file_rows) if a != b][:2]
-        assert all(snapshot.tags[key].paths == sample.paths for key, sample in editor.snapshot.tags.items())
+        assert all(snapshot.tags[key].paths == sample.paths for key, sample in frame.snapshot.tags.items())
         count.update(m.status for m in memory)
         pump(1.05)
     print("Equal", count)
@@ -71,6 +74,13 @@ def exercise(p, endpoint, book, out):
     wait(lambda: not p.busy)
     click(p.scan_button)
     wait(lambda: not p.busy and len(p.displayed_keys()) == n)
+    click(p.scan_button)
+    wait(lambda: not p.busy and p.receiver.browse_note == "기존 조회 결과 사용")
+    assert len(p.displayed_keys()) == n
+    click(p.reload_branch)
+    wait(lambda: not p.busy and "nodes" in p.receiver.browse_note)
+    assert len(p.displayed_keys()) == n
+    print("Cached branch and server refresh PASS")
     click(p.controls["select_visible"])
     wait(lambda: p.run_button.isEnabled(), 3)
     click(p.run_button)
@@ -114,11 +124,23 @@ def exercise(p, endpoint, book, out):
         assert m.unit == ("%" if row[6]=="fraction" else row[6])
         assert m.value == e.snapshot.tags[key].value * (100 if row[6]=="fraction" else 1)
     assert not list(out.glob("*.usda"))
+    pump(1.15)
+    assert "PC 수신" in e.timing.text() and "변환" in e.timing.text()
     capture(p, out/"results.png")
+    p.save_diagnostics(out/"diagnostics.txt")
+    assert "수신 → 변환" in (out/"diagnostics.txt").read_text(encoding="utf-8-sig")
+    previous = p.get_latest_measurements()
+    # Do not pump Qt or its asyncio loop. The UA thread must still publish.
+    time.sleep(2.2)
+    assert previous != p.get_latest_measurements()
+    print("No GUI event processing, conversion live")
+    pump(.2)
     save(e, e.export_all, out/"values.xlsx")
     with patch.object(e, "save_path", return_value=out/"mapping.json"):
         e.save_current()
     assert (out/"mapping.json").exists()
+    mapped = json.loads((out/"mapping.json").read_text(encoding="utf-8"))
+    assert all(row["original"]["paths"] for row in mapped["rules"])
     p.nav.setCurrentIndex(p.MAPPING)
     click(e.undo_button)
     assert not e.rules
@@ -132,6 +154,22 @@ def exercise(p, endpoint, book, out):
         click(p.save_project)
     wait(project.exists, 6)
     assert "password" not in project.read_text("utf-8").lower()
+    assert e.mapping_path == (out/"mapping.json").resolve()
+    key = next(k for k in e.items if k[2]=="i=32041")
+    e.table.setCurrentItem(e.items[key])
+    e.inputs[3].setText("확인용 설명")
+    click(e.apply_button)
+    assert e.dirty
+    with patch.object(b.QFileDialog, "getSaveFileName", return_value=(str(out/"copy.json"),"")):
+        click(p.save_project)
+    wait(lambda: (out/"copy.json").exists())
+    assert e.dirty and "내보내기 전" in e.map_name.text()
+    assert b.load_project(out/"copy.json").rules[key].description == "확인용 설명"
+    assert b.tr.read_rules(out/"mapping.json")[1][key].description != "확인용 설명"
+    click(e.undo_button)
+    wait(lambda: p.receiver.frame and not e.dirty)
+    assert "변경됨" in e.map_name.text()
+    print("Separate project and mapping baselines PASS")
     compare(p, out/"compare.usda", 4)
     assert p.get_latest_measurements() != measurements
     p.nav.setCurrentIndex(p.SAVE)

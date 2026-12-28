@@ -944,7 +944,7 @@ class Panel(QWidget):
     async def load_group(self, item, node, recursive):
         def progress(visited, count):
             if recursive:
-                self.note.setText(f"{item.text(0)} 하위 조회 중 · 항목 {visited:,}개 확인 · 태그 {count:,}개 발견")
+                self.note.setText(f"{item.text(0)} 하위 태그 조회 중 · {count:,}개 발견")
 
         try:
             await self.receiver.browse(node, recursive=recursive, progress=progress, metadata=False)
@@ -984,6 +984,11 @@ class Panel(QWidget):
         dialog.fileSelected.connect(lambda path: self.invoke(lambda: self.list_file(op, path, client)))
         dialog.open()
 
+    async def verify_list(self, records, progress):
+        failed = await browse_selection(self.receiver, records, progress)
+        checked = await check_selection(self.receiver, records, self.registrations.get(self.receiver.url))
+        return failed, checked
+
     async def list_file(self, op, path, client):
         if not client or self.receiver.client is not client or self.busy:
             return
@@ -1001,13 +1006,12 @@ class Panel(QWidget):
                         raise ValueError("현재 연결한 서버와 목록에 저장된 서버 주소가 다릅니다.") from exc
                     raise ValueError("수신기에서 저장한 태그 목록(.json)을 선택하세요. 매핑 설정은 Translator에서 엽니다.") from exc
                 self.note.setText("목록에 저장된 경로를 확인하고 있습니다.")
-                failed = await browse_selection(self.receiver, records, lambda n, count:
-                    self.note.setText(f"저장된 경로 조회 중 · 항목 {n:,}개 확인 · 태그 {count:,}개"))
+                failed, checked = await self.verify_list(records, lambda n, count:
+                    self.note.setText(f"저장된 경로 조회 중 · 태그 {count:,}개 발견"))
                 root = self.groups.topLevelItem(0)
                 if root:
                     mode = "chosen" if self.chosen_view.isChecked() else "all" if self.all_view.isChecked() else ""
                     self.restore_browser(root, mode)
-                checked = await check_selection(self.receiver, records, self.registrations.get(self.receiver.url))
                 unresolved = []
                 absent = []
                 missing = set(checked[2])

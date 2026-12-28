@@ -121,10 +121,16 @@ def validate(source, rules):
         outputs.add(rule.output)
 
 
-def save_rules(path, source, rules):
+def save_rules(path, source, rules, *, originals=None):
     validate(source, rules)
     entries = [dict(namespace_uri=uri, identifier=node, **asdict(rule))
                for (_, uri, node), rule in sorted(rules.items())]
+    # Optional human-readable context only. Never use labels as matching keys.
+    if originals:
+        for entry in entries:
+            key = source, entry["namespace_uri"], entry["identifier"]
+            if key in originals:
+                entry["original"] = originals[key]
     # An older reader would label a raw fraction as % without multiplying it.
     version = FORMAT if any(r.input_unit or r.reference for r in rules.values()) else LEGACY_FORMAT
     data = dict(format=version, source=source, rules=entries)
