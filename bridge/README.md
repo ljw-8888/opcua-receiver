@@ -37,7 +37,7 @@
 
 원본이 `fract.`이고 출력 단위가 `%`이면 값에 100을 곱한다. `bar_g`와 `barG`, `kg/h`와 `kg/hr`, `C`와 `degC`는 표기만 바뀐다.
 
-Windows Bridge 0.6.0과 [Kit Bridge 0.6.4](../exts/hd.opcua.bridge/docs/README.md)은 프로젝트 JSON, 매핑 JSON, 매핑 Excel을 공유한다. 이전 양식에 출처가 없으면 미지정으로 남는다. 독립 Translator는 출처와 복수 대상이 포함된 Bridge 전용 양식을 지원하지 않는다.
+Windows Bridge 0.6.0과 [Kit Bridge 0.6.5](../exts/hd.opcua.bridge/docs/README.md)은 프로젝트 JSON, 매핑 JSON, 매핑 Excel을 공유한다. 이전 양식에 출처가 없으면 미지정으로 남는다. 독립 Translator는 출처와 복수 대상이 포함된 Bridge 전용 양식을 지원하지 않는다.
 
 ## 작업을 저장하고 다시 연결하기
 

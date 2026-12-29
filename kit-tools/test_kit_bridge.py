@@ -284,7 +284,8 @@ class ConnectionScreen(unittest.IsolatedAsyncioTestCase):
 
         ui = SimpleNamespace(SimpleStringModel=StringModel)
         with patch.dict(sys.modules, {"omni": SimpleNamespace(ui=ui), "omni.ui": ui}):
-            from hd_opcua_bridge.panel import Panel
+            from hd_opcua_bridge.panel import Panel, comparison_summary
+        self.comparison_summary = comparison_summary
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.project = Path(tmp.name) / "plant.project.json"
@@ -343,6 +344,18 @@ class ConnectionScreen(unittest.IsolatedAsyncioTestCase):
         records = review.await_args.args[0]
         self.assertTrue(records[address_key("urn:example", "i=0")]["metadata_pending"])
         self.assertNotIn("metadata_pending", records[address_key("urn:example", "i=1")])
+
+    async def test_comparison_counts_mapped_sources_not_available_values(self):
+        groups = {
+            ("Stream 1", "Pressure"): {"HYCONIS": None, "HYSYS": 0},
+            ("Stream 1", "Temperature"): {"HYCONIS": 10},
+            ("Stream 2", "Pressure"): {"HYSYS": 20},
+            ("Stream 3", "Pressure"): {"HYSYS": 15},
+        }
+        summary = self.comparison_summary(groups)
+        for count in ("측정 항목 4개", "실측과 해석 모두 매핑 1개", "실측만 매핑 1개", "해석만 매핑 2개"):
+            self.assertIn(count, summary)
+        self.assertIn("측정 항목 0개", self.comparison_summary({}))
 
     async def test_before_and_during_subscription_columns(self):
         p = self.panel

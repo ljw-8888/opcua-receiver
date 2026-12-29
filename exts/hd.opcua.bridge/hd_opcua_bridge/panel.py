@@ -65,6 +65,15 @@ def number(value):
     return "—" if value is None else f"{value:.8g}" if isinstance(value, float) else str(value)
 
 
+def comparison_summary(groups):
+    # Each row is one target and quantity, even if both sources have readings.
+    measured = sum("HYCONIS" in group for group in groups.values())
+    simulated = sum("HYSYS" in group for group in groups.values())
+    both = sum("HYCONIS" in group and "HYSYS" in group for group in groups.values())
+    return (f"측정 항목 {len(groups):,}개     실측과 해석 모두 매핑 {both:,}개     "
+            f"실측만 매핑 {measured - both:,}개     해석만 매핑 {simulated - both:,}개")
+
+
 def text(value, width=0, name="", tooltip=None):
     return ui.Label(str(value), name=name, width=width or ui.Fraction(1), height=25,
                     elided_text=True, tooltip=str(value if tooltip is None else tooltip))
@@ -1181,10 +1190,9 @@ class Panel:
 
     def comparison_table(self, frame):
         groups = compare_sources(frame, self.query[3])
-        both = sum(len(group) == 2 for group in groups.values())
         with row():
             self.action("목록으로", self.toggle_compare, 105)
-            text(f"측정 항목 {len(groups)}개     양쪽 모두 {both}개     한쪽만 {len(groups)-both}개", tooltip="")
+            text(comparison_summary(groups), tooltip="")
         with row():
             for title in ("측정 대상", "측정 항목", "HYCONIS  실측", "HYSYS  해석"):
                 text(title, name="muted")

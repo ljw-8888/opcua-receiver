@@ -8,7 +8,7 @@ Windows Bridge에서 저장한 프로젝트가 있으면 [기존 설정 불러�
 
 Python 3.12가 포함된 Windows·Linux x86-64용 Kit 앱에서 사용한다. 실행을 확인한 환경은 Ubuntu 24.04의 Kit 110.4.1이다. Windows용 Kit에서는 아직 검증하지 않았다.
 
-1. [Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.4/hd.opcua.bridge-0.6.4.zip)을 풀고 `exts/hd.opcua.bridge/config/extension.toml`이 있는지 확인한다.
+1. [Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.5/hd.opcua.bridge-0.6.5.zip)을 풀고 `exts/hd.opcua.bridge/config/extension.toml`이 있는지 확인한다.
 2. Kit에서 **Window → Extensions → 설정(톱니바퀴) → Extension Search Paths**에 방금 풀린 `exts` 폴더를 추가한다. 예를 들어 `C:\KitBridge\exts` 또는 `/home/user/KitBridge/exts`를 등록한다.
 3. **OPC UA Data Bridge**(`hd.opcua.bridge`)를 찾아 켠다. **Window → OPC UA Data Bridge**를 눌러 설정 창을 연다. 확장을 켜도 창이 자동으로 뜨지 않는다. 한글이 깨지면 확장의 **Autoload**를 켜고 Kit를 다시 시작한다.
 
@@ -53,7 +53,8 @@ ZIP에는 통신 라이브러리와 글꼴이 들어 있다. Bridge만 켜면 �
 2. 같은 배관의 실측 압력과 해석 압력은 둘 다 `Stream 1`, `Pressure`로 지정한다. 같은 출처 안에서는 대상과 항목이 겹치면 안 된다.
 3. **태그 매핑**에서는 센서 하나가 한 행이다. 같은 유량계를 네 배관이 공유하면 측정 대상에 `Stream 4; Stream 5; Stream 6; Stream 7`을 입력한다. 구독은 한 번만 한다.
 4. **변환 결과**와 `get_latest_measurements()`에는 배관별로 네 행이 나온다. **HYCONIS 실측**에서 `Stream 7 Mass Flow`를 검색하면 Stream 7의 실측 유량만 보인다.
-5. **실측 · 해석 비교**를 누르면 검색한 대상과 항목의 실측값과 해석값이 한 줄에 표시된다. 연결된 태그가 없는 쪽은 **매핑 없음**으로 남는다. **목록으로**를 누르면 비교하기 전 검색어, 출처, 페이지로 돌아간다.
+5. **실측 · 해석 비교**를 누르면 같은 대상의 같은 항목을 한 줄에 표시한다. 예를 들어 `Stream 1 / Pressure`에 압력계와 해석값을 모두 연결했다면 **실측과 해석 모두 매핑**에 한 건으로 집계된다. **실측만 매핑**이면 해석 열에, **해석만 매핑**이면 실측 열에 **매핑 없음**이 표시된다.
+6. 상단 숫자는 검색 결과 전체를 기준으로 센다. 수신이 끊겨도 매핑이 유지되면 개수는 바뀌지 않는다. **목록으로**를 누르면 비교하기 전 검색어, 출처, 페이지로 돌아간다.
 
 ### 매핑 비교와 저장
 
