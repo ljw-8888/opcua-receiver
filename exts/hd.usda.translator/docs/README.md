@@ -1,16 +1,16 @@
 # Live USDA Translator
 
-OPC UA 수신기의 USDA를 읽어 태그별 대상·항목·값·단위를 제공한다. 뷰포트에 뜨는 배지는 그래픽팀이 참고할 수 있는 오버레이 예제다. 1초마다 `get_latest_measurements()`로 전체 목록을 받아 선택한 줄을 갱신한다. [시각화 확장 연동 가이드](integration.md) · [오버레이 코드](../hd_usda_translator/overlay.py)
+수신기가 저장한 USDA에서 태그를 읽고, 매핑에 따라 측정 대상과 항목, 값, 단위를 제공한다. 뷰포트 배지는 `get_latest_measurements()`로 1초마다 전체 목록을 읽고 선택한 줄을 갱신한다. [그래픽 확장 연동](integration.md) · [배지 코드](../hd_usda_translator/overlay.py)
+
+파일을 거치지 않고 같은 Kit 앱에서 직접 수신하려면 [Kit Bridge](../../hd.opcua.bridge/docs/README.md)를 사용한다.
 
 ## 실행
 
-설비별 코드에 대상과 측정 항목을 지정하려면 [Windows용 Translator 매핑 가이드](../../../translator/README.md)를 참고한다. Kit에서 **Open USDA...**로 수신 파일을 열고 **Load JSON...**으로 같은 서버의 매핑 설정을 선택한다. **Clear**를 누르면 모든 매핑을 해제한다. 파일을 바꾸면 설정을 다시 불러온다.
-
-매핑을 지정하지 않은 태그는 `Unmapped`, 사용자가 제외한 태그는 `Excluded`, 출력 단위가 미확인인 태그는 `Unit unknown`으로 표시한다. 기존 경로가 빠지거나 자료형·단위가 달라지면 `Mapping changed`, 서버 단위와 수신기 단위가 다르면 `Check unit`, 매핑한 대상과 항목이 겹치면 `Duplicate`다. 이때 변환값은 `None`이다. 같은 태그에 경로만 추가된 경우 기존 매핑을 유지한다. `Absent`는 현재 파일에 없는 설정 항목 수다.
-
 1. 수신기와 같은 Kit 앱에서 **Live USDA Translator**를 켠다. 처음 설치한다면 두 확장이 들어 있는 저장소를 받아 [Kit 확장 등록 순서](../../../README.md#omniverse-kit에서-시작하기)를 따른다.
-2. **Window → Live USDA Translator**를 열고 `Open USDA...` 버튼으로 수신기가 로컬 디스크에 저장 중인 USDA를 고른다. **Load JSON...**으로 매핑을 불러온다. 시험 서버에는 [시험 서버용 JSON](../../../translator/test-server/test-server-mapping.json)을 사용한다. 서버 주소가 다르면 Windows에서 원본 태그를 대조하고 해당 주소로 저장한 JSON을 연다. 기본 항목은 Stream 1의 압력, 온도, 유속, 액체·기체 분율이다.
+2. **Window → Live USDA Translator → Open USDA...**에서 수신기가 쓰는 USDA를 고른다. **Load JSON...**에서 [Windows Translator](../../../translator/README.md)로 만든 매핑을 연다. Telemetry 모드에서는 [Telemetry 매핑 JSON](../../../translator/test-server/test-server-mapping.json)을 쓸 수 있다. 서버 주소가 다르면 Windows에서 원본 태그를 대조하고 해당 서버에 맞춘 JSON을 저장한다.
 3. **Badge tags**에서 바꿀 줄을 누른다. **Find tag**에 `Stream 1 Pressure`처럼 대상과 항목을 입력해 고른다. 서버 표시명, 식별자, Namespace URI로도 검색할 수 있다. **Reset defaults**를 누르면 기본 다섯 항목으로 돌아간다.
+
+**Clear**를 누르면 모든 매핑이 해제된다. USDA를 바꾸면 해당 파일에 맞는 매핑을 다시 불러온다.
 
 ![Stream 2의 압력, Stream 6의 온도, Stream 1의 유속과 분율](stream-badges.png)
 
@@ -25,6 +25,18 @@ OPC UA 수신기의 USDA를 읽어 태그별 대상·항목·값·단위를 제�
 [예제 파일](examples/telemetry.usda)을 열고 **Load JSON...**에서 [예제 매핑](examples/telemetry-mapping.json)을 선택한다. 첫 줄에서 `s=Stream/10/Pressure`를 고르면 원문에 `5.25 barG`가 저장돼 있다. 이 파일은 수신이 끝난 기록이므로 배지에는 `Stream 10 Pressure: Stopped`가 뜬다.
 
 ![예제 파일에서 확인한 Stream 10의 압력](usda-source.png)
+
+## 매핑 상태
+
+변환할 수 없는 태그의 `value`는 `None`이다. `Absent`는 매핑에는 있지만 현재 파일에서 찾지 못한 태그 수다.
+
+| 상태 | 확인할 내용 |
+|---|---|
+| `Unmapped` / `Excluded` | 아직 매핑하지 않았거나 사용자가 제외한 태그다. |
+| `Unit unknown` | 출력 단위가 빠졌다. |
+| `Mapping changed` | 기존 경로가 사라졌거나 자료형 또는 단위가 바뀌었다. 경로만 추가된 경우에는 기존 매핑이 유지된다. |
+| `Check unit` | 서버와 수신기에 지정된 단위가 다르다. |
+| `Duplicate` | 같은 측정 대상과 항목에 두 태그가 연결됐다. |
 
 ## 배지 상태
 

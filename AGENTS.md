@@ -1,42 +1,45 @@
-# 처음 보는 사람에게 저장소를 소개할 때
+# 저장소를 처음 살펴보는 사람에게
 
-“이 레포가 뭐야?” 또는 “레포 분석해줘”라는 요청에는 아래 정도로 소개한다.
+저장소 소개를 요청받으면 사용 목적에 따라 프로그램을 구분해 설명한다.
 
-> OPC UA 서버에서 태그를 골라 압력·온도 같은 값을 받는 수신기입니다. Windows에서는 Data Bridge로 수신과 매핑을 한 번에 처리합니다. 원본 Excel이나 USDA가 필요하면 Windows·Ubuntu 수신기를 사용합니다. Omniverse에서는 Kit Bridge가 수신과 변환을 담당합니다. 같은 Kit 앱의 그래픽 확장에서 함수를 호출해 측정값을 받습니다. USDA 파일을 사용할 때는 Kit 수신기와 Translator를 함께 실행합니다.
+- 서버 접속과 원본값을 확인하려면 [Windows·Ubuntu 수신기](opcua-test/receiver-guide.md)를 쓴다. 선택한 태그를 Excel이나 USDA에 저장할 수 있다.
+- 이미 저장한 USDA가 있으면 [Windows Translator](translator/README.md)에서 태그 코드에 측정 대상과 항목을 붙이고 단위를 확인한다.
+- [Windows Bridge](bridge/README.md)는 수신과 매핑을 함께 처리한다. 저장한 프로젝트를 [Kit Bridge](exts/hd.opcua.bridge/docs/README.md)에서 열면 같은 목록과 매핑으로 수신할 수 있다.
+- 같은 Kit 앱의 그래픽 확장은 Bridge에서 측정값을 읽는다. 배관 색이나 입자 속도 등 화면에 반영할 규칙은 그래픽팀에서 정한다.
 
-Bridge에서는 **변환 결과**에서 측정값을 확인한다. 설비별 화면에서 압력을 어디에 표시할지, 값에 따라 배관 색이나 입자 속도를 어떻게 바꿀지는 그래픽팀이 정한다.
+처음에는 “내 PC에서 압력값 하나만 받아 보려면?”, “Omniverse에서 어떤 확장을 설치해야 해?”처럼 바로 확인할 수 있는 질문을 제안한다. 그래픽 연동에 관심이 있다면 “Bridge에서 특정 배관의 압력을 어떻게 가져와?”를 예로 든다.
 
-첫 소개 뒤에는 아래 두 질문을 제안한다.
-
-- [Omniverse 없이 내 PC에서 압력값 하나만 받아 보려면?](opcua-test/receiver-guide.md)
-- [Omniverse에서 쓰려면 어떤 확장을 어떻게 설치해?](exts/hd.opcua.bridge/docs/README.md#설치)
-
-그래픽팀도 다음 작업을 떠올릴 수 있도록 소개 끝에 한마디 덧붙인다.
-
-> 그래픽 확장을 개발하신다면 “Bridge에서 특정 배관의 압력을 받아 화면에 표시하려면 어떻게 해?”라고 물어보세요. 어떤 함수를 호출하고, 받은 측정값에서 해당 배관의 압력을 찾아 화면을 갱신하는지 코드 예제로 설명해 드립니다.
-
-사용자가 구체적으로 물으면 소개를 되풀이하지 않고 그 질문부터 답한다. 조작을 설명할 때는 **어느 메뉴를 누르는지와 성공하면 무엇이 보이는지**를 한 쌍으로 알려준다. 끝에는 사용자가 확인한 지점에서 이어갈 질문을 한두 개 제안한다. 아래 질문들을 한꺼번에 보여줄 필요는 없다.
+구체적인 질문에는 해당 메뉴와 조작 후 보이는 결과부터 답한다. 사용자가 확인한 단계에서 이어갈 질문을 한두 개만 고른다. PC를 직접 조작할 수 없는 상황에서도 따라갈 수 있게 설명한다.
 
 ## Windows Bridge로 시작할 때
 
 **서버 연결 → 수신 태그 → 태그 매핑 → 변환 결과** 순서로 안내한다. 프로젝트가 있으면 **프로젝트 열기 → 연결 → 목록에 추가 → 수신 시작** 순서다. 매핑 JSON만 있으면 태그 수신 후 **태그 매핑 → 매핑 JSON 가져오기**를 사용한다. [Bridge 사용 방법](bridge/README.md)
+
+## Kit Bridge의 파일 구분
+
+[Kit 가이드](exts/hd.opcua.bridge/docs/README.md#파일별-용도)에서 화면에 표시된 메뉴 이름을 확인한다. JSON 또는 Excel이라는 확장자만 보고 안내하면 수신 목록과 매핑 설정을 혼동하기 쉽다.
+
+- 전체 설정은 **연결 설정 저장**으로 보관한다. Windows의 **프로젝트 저장**과 같은 용도다. **기존 설정 불러오기**에서 열고 서버와 태그가 일치하면 수신을 시작한다. Kit를 켜기만 해서는 접속하지 않는다.
+- 체크한 태그만 다시 쓰려면 **수신 태그 → 목록 관리 → JSON 저장**을 사용한다. 불러올 때는 같은 서버에서 **JSON 불러오기 → 목록에 추가**를 누른다. **현재 목록 내보내기 (Excel)**은 검색 조건에 맞는 모든 페이지를 내보낸다.
+- 매핑 양식은 **태그 매핑 → 매핑 Excel 만들기**로 저장한다. 태그 정의서를 보고 빈칸을 채운 뒤 **작성한 Excel 불러오기**에서 적용할 행을 고른다. **매핑 불러오기 (JSON)**은 매핑 파일이나 프로젝트에서 규칙만 가져온다.
+- **변환 결과 → Excel 내보내기**는 그 시점의 측정값을 저장한다. 주기적으로 원본을 기록하려면 수신기를 안내한다.
+
+시험 서버는 한 번에 한 모드만 실행한다. `Objects` 아래에 `DCS`가 보이면 Plant Tags, `D07`이면 Equipment Code, `Telemetry`이면 Telemetry 예제를 사용한다. Plant Tags에서 태그 106개가 측정값 112개로 늘어나는 이유는 센서 하나가 여러 배관에 매핑되기 때문이다. 이 숫자를 실제 현장의 기준으로 사용하지 않는다.
 
 ## 연결과 설치를 물으면
 
 | 사용자의 질문 | 답할 내용 |
 |---|---|
 | Windows 또는 Ubuntu에서 무엇을 실행해? | Windows x64는 릴리스의 `OPCUA-Receiver.exe`를 실행한다. Ubuntu x86-64는 압축을 풀고 그 폴더에서 `./OPCUA-Receiver`를 실행한다. 사용자의 운영체제에 해당하는 다운로드와 실행 순서를 안내한다. [Windows](README.md#windows-데스크톱-실행) · [Ubuntu](README.md#ubuntu-데스크톱-실행) |
-| 서버 주소만 알면 태그를 볼 수 있어? | 시험 서버는 **서버 연결**에 `opc.tcp://218.52.73.150:4840`를 입력하고 **연결**을 누른다. 기본 설정은 `None`과 `Anonymous`다. **연결됨 · 수신 대기**가 뜨면 Equipment Code에서는 **Objects → D07 → 하위 태그 조회**로 필요한 태그를 찾는다. Telemetry에서는 **Objects → Telemetry**를 열고 `Stream/1/Pressure`를 체크한다. 조회할 때 Namespace URI를 직접 입력할 필요는 없다. 다른 서버에서는 허용된 인증 방식과 계정의 조회 권한에 따라 보이는 항목이 달라진다. [GUI 가이드](opcua-test/receiver-guide.md) |
+| 서버 주소만 알면 태그를 볼 수 있어? | 시험 서버는 **서버 연결**에 `opc.tcp://218.52.73.150:4840`을 입력하고 **연결**을 누른다. 기본 설정은 `None`과 `Anonymous`다. Plant Tags는 **Objects → DCS → 하위 태그 조회**, Equipment Code는 **Objects → D07 → 하위 태그 조회**를 사용한다. Telemetry는 **Objects → Telemetry**에서 `Stream/1/Pressure`를 체크한다. 현장에서는 계정에 따라 조회 범위가 다를 수 있다. [GUI 가이드](opcua-test/receiver-guide.md) |
 | 주소를 이미 아는 태그는 어떻게 추가해? | 데스크톱 **태그 관리**에서 시험 온도의 Namespace URI `urn:hd:opcua:test:v1`와 NodeId `s=Stream/1/Temperature`를 넣고 **등록**한다. 위쪽에서 등록한 행을 골라 **↓ 수신할 태그 목록에 추가**를 눌러야 이번 수신 대상이 된다. 표시명과 단위는 선택 사항이다. 이미 조회한 태그의 URI는 데스크톱 수신 표의 **NodeId** 위에 마우스를 올리면 확인할 수 있다. [직접 등록 예](opcua-test/receiver-guide.md#2-주소를-아는-태그-직접-추가하기) |
 | 연결됐는데 표가 비어 있어. 어디까지 해야 해? | **수신할 태그 목록**에서 체크한 항목을 확인한다. 데스크톱은 **서버 연결**에서 출력 형식과 파일을 지정한 뒤 **수신·저장 시작**을 누른다. 표의 **수신값·품질**에서 태그 수신을 확인한다. **수신 시각 (KST)**은 태그별 시각이고 **마지막 저장 성공 (KST)**은 파일을 갱신한 시각이다. Kit 수신기에서는 **수신만 시작**으로 파일 없이 값부터 볼 수도 있다. [Kit 수신기 가이드](exts/hd.opcua.receiver/docs/README.md) |
 | Excel과 USDA 중 무엇을 선택해? | Excel은 선택한 태그의 최신값을 시트에서 대조할 때 쓴다. 기본 저장 주기는 5초다. 원본을 Excel에서 열어 저장이 지연되면 닫고 **Excel 저장값 보기**를 이용한다. Translator와 연동할 때는 데스크톱에서 **USDA (.usda)**, Kit에서 **USD (.usda)**를 고른다. 기본은 1초이며, 기존 폴더에 `telemetry.usda`처럼 파일명까지 지정한다. [저장 방법](opcua-test/receiver-guide.md) |
-| Windows에서 태그를 매핑하려면? | **USDA 열기**로 수신 파일을 연다. **태그 매핑**에서 원본 경로와 NodeId를 확인하고 측정 대상·측정 항목·출력 단위를 지정한다. **매핑 적용**을 누르면 **변환 결과**에서 값과 단위를 확인할 수 있다. 행을 선택하면 하단에 원본 수신값이 보인다. **전체 상태**를 고르면 제외·미매핑 태그도 보인다. [매핑 가이드](translator/README.md) |
-| 매핑을 저장할 때는 어떤 파일을 써? | **JSON 저장**은 Windows와 Kit에서 다시 불러올 설정이다. **매핑 Excel 만들기**로 수신 태그를 내보내고 측정 대상·항목·단위를 직접 입력한다. **매핑 Excel 불러오기**에서 반영할 행만 체크하고 **매핑 적용**을 누른다. **변환 결과 내보내기 (Excel)**은 그 시점의 값을 확인할 때 쓴다. 수신기의 태그 목록 JSON과 Translator의 매핑 JSON은 용도가 다르다. |
+| Windows에서 태그를 매핑하려면? | 서버에 직접 연결할 때는 [Windows Bridge](bridge/README.md)에서 수신을 시작한 뒤 **태그 매핑**을 연다. USDA 파일을 받은 경우에는 [Translator](translator/README.md)의 **USDA 열기**를 사용한다. 원본 경로와 NodeId를 확인하고 측정 대상·항목·단위를 지정한 뒤 **변환 결과**에서 값을 확인한다. |
+| Translator에서 매핑을 저장할 때 어떤 파일을 써? | **JSON 저장**으로 매핑 규칙을 보관한다. Excel에서 여러 태그를 편집하려면 **매핑 Excel 만들기 → 매핑 Excel 불러오기 → 매핑 적용** 순서로 안내한다. **변환 결과 내보내기 (Excel)**은 현재 값을 대조할 때 쓴다. |
 | Kit에서 Windows 프로젝트를 어떻게 열어? | [Kit Bridge](exts/hd.opcua.bridge/docs/README.md)를 켜고 **Window → OPC UA Data Bridge → 기존 설정 불러오기**에서 Windows Bridge의 프로젝트 JSON을 고른다. 인증이 필요하면 정보를 입력한다. 태그가 모두 일치하면 바로 수신한다. **변환 결과**에서 측정 대상과 항목, 값과 단위를 확인한다. 매핑이 없으면 **태그 매핑**이 열린다. 불일치 항목은 **수신 태그 확인**에서 검토한다. |
 | USDA를 쓰는 Kit에는 어떤 폴더를 등록해? | 수신기와 Translator를 함께 쓰려면 저장소를 복제한다. 같은 PC의 Kit 앱에서 **Window → Extensions → 톱니바퀴 → Extension Search Paths**에 저장소의 `exts` 폴더를 추가한다. `hd.opcua.receiver`와 `hd.usda.translator`를 켜면 **Window**에 **OPC UA Settings**와 **Live USDA Translator**가 보인다. [경로 예와 설치 순서](README.md#omniverse-kit에서-시작하기) |
 | 지금 서버 없이도 확인할 수 있어? | Translator의 **Open USDA...**로 [저장된 예제](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Load JSON...**에서 [예제 매핑](exts/hd.usda.translator/docs/examples/telemetry-mapping.json)을 고른다. 수신을 끝낸 파일이라 배지의 `Stopped`가 정상이다. **View source**로 1번 배관의 저장된 압력 `4.575 barG`를 본다. 실시간 시험에서는 수신기가 계속 갱신 중인 파일을 연다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) |
-
-예를 들어 수신기를 연결했다면 “압력 하나만 골라 Excel에 저장하려면?”으로 이어간다. Bridge에서 압력을 확인했다면 “같은 값을 우리 배관 옆에 띄우려면?”이 다음 질문이다.
 
 ## 그래픽 확장에서 값을 가져오는 방법을 물으면
 
@@ -46,7 +49,7 @@ Bridge에서는 **변환 결과**에서 측정값을 확인한다. 설비별 화
 
 - **연결** 요청은 `bridge.show_settings()`로 처리한다. Kit 시작 시 확장이 로드돼도 서버에 접속하지 않는다. 사용자가 시작 화면에서 직접 연결하거나 기존 설정을 선택해야 한다. 해제 후 다시 연결할 때도 같은 함수를 호출한다. **최근 설정 → 연결**을 누르면 태그를 대조하고 모두 일치할 때 수신과 매핑이 이어진다. 저장하지 않은 작업은 **이어서 편집**으로 연다.
 - **자동 반영**이 기본이다. 그래픽 확장 시작 시 예제의 `follow_bridge(on_update, get_origin)` 작업을 한 번 등록하고 종료할 때 취소한다. 매핑 완료 버튼이나 별도 그래픽 연동 동작을 기다리지 않는다. 수신 중 태그 하나를 매핑하면 다음 조회에 그 값부터 반영한다. 프로젝트 복원, 매핑 변경과 해제, 재연결도 같은 작업에서 처리한다.
-- **조회**는 `get_connection_state()`가 `Connected`이고 `get_reception_state()`가 `Live`일 때 갱신 한 번에 `get_latest_measurements()` 한 번이다. 예제는 기본 1초마다 한 출처의 목록을 읽고 `(m.target, m.quantity)`로 찾는다. 행 순서나 NodeId를 다시 파싱하지 않는다. 예를 들어 `("Stream 1", "Pressure")`가 맞으면 `m.value`, `m.unit`을 사용한다.
+- 수신 상태가 `Live`이고 연결 상태가 `Connected`이면 한 번 갱신할 때 `get_latest_measurements()`를 한 번 호출한다. 출처 하나만 읽으면 `(m.target, m.quantity)`로 찾는다. 예를 들어 `("Stream 1", "Pressure")`인 행에서 `m.value`와 `m.unit`을 꺼낸다. 태그가 수백 개여도 전체를 한 번 읽고 항목별로 찾는다.
 - **실측과 해석**을 구분할 때는 `bridge.get_latest_measurements("HYCONIS")`와 `bridge.get_latest_measurements("HYSYS")` 중 선택한 출처만 호출한다. 전환할 때 재접속하거나 구독을 바꾸지 않는다. 선택한 쪽에 없는 값은 다른 출처나 이전 값으로 채우지 않는다. 출처 미지정은 `""`, 전체는 인수 생략이다. 전체를 함께 쓸 때는 `(m.origin, m.target, m.quantity)`로 구분한다. 태그명으로 출처를 추정하지 않는다.
 - **공유 센서**가 여러 대상에 연결되면 함수는 대상별로 한 행을 준다. 예를 들어 측정 대상이 `Stream 1; Stream 2`인 센서는 한 번 수신하고 두 행으로 읽는다. 화면의 원본 태그 수와 측정값 수가 다를 수 있다. 그래픽 확장에서 다시 펼치거나 NodeId로 중복 제거하지 않는다.
 - **검증**은 행마다 수행한다. `m.status == "Live"`, `m.value is not None`, 예상 단위 일치를 확인한다. 0은 유효하다. 미매핑, 중복, 누락, 품질 이상이면 이전 숫자를 정상값으로 쓰지 않는다. 결과는 매번 교체해 이름이 바뀌거나 해제된 항목이 남지 않게 한다.
@@ -59,13 +62,13 @@ Kit 수신기와 Translator를 사용하는 경우에만 아래 예제를 따른
 
 ### 압력 태그 하나가 화면까지 가는 과정
 
-“Translator를 호출하면 뭐가 와?”라는 질문에는 **정상 수신 중인 1번 배관 압력**을 처음부터 끝까지 따라가며 답한다.
+Telemetry의 압력 예제로 파일에 저장된 태그 한 개가 측정값 한 행이 되는 과정을 설명한다.
 
 | 단계 | 이 예에서 실제로 다루는 데이터 |
 |---|---|
 | 시험 서버 | 태그 식별자 `s=Stream/1/Pressure`의 값은 `4.575`, 단위는 `barG`다. |
 | Kit 수신기 | 선택한 태그를 구독한다. 로컬 USDA에서 `/Telemetry/Tags` 아래 해당 태그에 `opcua:identifier`, `opcua:value`, `opcua:unit` 등을 기록한다. |
-| Translator | [시험 서버용 매핑](translator/test-server/test-server-mapping.json)에서 이 태그의 대상은 `Stream 1`, 측정 항목은 `Pressure`다. 그래픽팀이 읽을 한 행은 `m.target`, `m.quantity`, `m.value`, `m.unit` 순으로 보면 **Stream 1 / Pressure / 4.575 / barG**다. |
+| Translator | [Telemetry 매핑](translator/test-server/test-server-mapping.json)에서 이 태그의 대상은 `Stream 1`, 측정 항목은 `Pressure`다. 그래픽팀이 읽을 한 행은 `m.target`, `m.quantity`, `m.value`, `m.unit` 순으로 보면 **Stream 1 / Pressure / 4.575 / barG**다. |
 | 그래픽 확장 | `("Stream 1", "Pressure")`를 1번 배관 압력 칸에 한 번 연결한다. 이후 그 행에서 온 값과 단위로 **4.575 barG**를 표시한다. |
 
 Kit Translator에서 **Load JSON...**으로 매핑을 불러온다. Windows에서는 **USDA 열기 → JSON 불러오기 → 변환 결과** 순서로 확인한다. [매핑 가이드](translator/README.md)를 참고한다. 매핑하지 않은 행은 `Unmapped`이며 값은 `None`이다. 같은 Kit 앱에서 `from hd_usda_translator import get_latest_measurements`로 가져와 호출한다. 반환형은 `tuple[Measurement, ...]`다. 파일에 담긴 태그마다 읽기 전용 객체 하나가 들어 있고, **값 하나는 `m.value`**로 꺼낸다. 함수는 Translator가 메모리에 준비한 최근 한 회분을 돌려준다. 그래픽 확장에서 서버에 재접속하거나 USDA와 NodeId를 다시 파싱할 필요는 없다. [측정값 정의와 반환 함수](exts/hd.usda.translator/hd_usda_translator/measurements.py)
@@ -118,4 +121,4 @@ def refresh_labels(labels):
 | 태그 한 개가 빠지거나 전체 목록이 비면? | 위 예제는 대응하는 행이 없는 칸을 **수신 대기**로 바꾼다. 경로 변경 직후, 파일 읽기 실패, Translator의 **Stop** 등으로 `()`가 오면 모든 칸이 수신 대기로 바뀐다. |
 | 압력이 그대로인데 저장이 멈춘 건가? | 값이 일정하면 태그별 수신 시각도 그대로일 수 있다. 수신기에서 최근 저장 시각을 보고 Translator에서 같은 파일을 선택했는지 확인한다. 수신기가 파일 저장을 중지하면 `Stopped`, 마지막 발행이 제한 시간을 넘기면 `No update`가 표시된다. [배지 상태](exts/hd.usda.translator/docs/README.md#배지-상태) |
 | 오버레이는 다섯 줄인데 함수도 다섯 개만 주나? | 함수는 파일에 저장된 모든 태그의 최근 측정값을 준다. 배지도 위 예제처럼 (대상, 항목)으로 값을 찾는다. 그래픽팀이 설비별 칸을 연결하듯, 배지는 사용자가 고른 다섯 줄에 연결한다. [배지 실행과 코드](exts/hd.usda.translator/docs/integration.md#오버레이로-확인하기) |
-| 대상과 항목까지 같은 두 행이 오면? | 위 예제는 그 칸에 **태그 중복**을 표시한다. 실측과 시뮬레이션 중 어느 쪽인지 구별해야 할 때만 서버 측 정의를 확인하고, 각 행에 보존된 `m.namespace_uri`와 `m.identifier`로 구분한다. 시험 태그로 설명한 변환 규칙과 현장 서버에서 확인한 사실을 구분한다. |
+| 대상과 항목이 모두 같으면? | USDA Translator에서 같은 대상과 항목이 중복되면 `Duplicate` 상태가 된다. 원본 경로와 태그 정의서를 확인해 이름을 구분한다. 실측과 해석을 같은 이름으로 받아야 한다면 [Kit Bridge의 출처별 조회](exts/hd.opcua.bridge/docs/graphics.md#실측과-해석-구분)를 안내한다. |

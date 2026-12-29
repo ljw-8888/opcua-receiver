@@ -1,8 +1,8 @@
 # 그래픽 확장에서 Bridge 측정값 사용하기
 
-그래픽 확장을 시작할 때 갱신 작업을 한 번 등록한다. Bridge에서 태그를 매핑하면 다음 갱신 때 해당 값이 들어온다. 사용자가 별도로 ‘그래픽 연동’을 누르거나 매핑 파일을 저장할 필요가 없다.
+같은 Kit 앱에서 Bridge가 **수신과 변환**을 맡고, 그래픽 확장은 **측정값을 읽어 화면을 갱신**한다. 그래픽 확장을 시작할 때 갱신 작업을 한 번 등록한다. 사용자가 Bridge에서 압력을 매핑하면 다음 조회부터 압력값이 들어온다. 나중에 온도를 추가해도 같은 작업이 온도값까지 읽는다.
 
-예를 들어 112개 태그 중 압력 하나만 매핑해도 그 압력부터 사용할 수 있다. 온도를 추가하면 다음 조회에 온도도 들어온다. 설정을 저장해 뒀다면 다음에는 프로젝트 JSON을 열어 수신 목록과 매핑을 함께 복원할 수 있다.
+별도로 매핑 파일을 저장하거나 연동 버튼을 누를 필요가 없다. 다음에 같은 서버에 연결할 때 쓸 설정은 Bridge의 **연결 설정 저장**으로 보관한다.
 
 ## 연결과 해제
 
@@ -61,9 +61,9 @@ for m in rows:
 | `get_latest_measurements("")` | 출처 미지정 행. 기존 단일 출처 프로젝트 포함 |
 | `get_latest_measurements()` | 전체. 각 행의 `m.origin`으로 출처를 구분 |
 
-출처는 매핑에 저장한 값이다. 위 세 문자열 외의 이름을 넘기면 `ValueError`가 발생한다. 화면의 검색 조건이나 출처 필터를 바꿔도 함수가 반환하는 범위는 달라지지 않는다.
+데이터 출처는 사용자가 매핑할 때 지정한다. 인수로 `"HYCONIS"`, `"HYSYS"`, `""` 이외의 문자열을 넘기면 `ValueError`가 발생한다. Bridge 창에서 검색하거나 출처를 바꿔도 함수의 반환 범위는 그대로다.
 
-실측과 해석을 동시에 대조하려면 전체를 한 번 읽고 세 필드를 키로 쓴다. 한 센서를 여러 대상에 연결했을 때는 대상마다 행이 하나씩 나온다. 같은 NodeId를 가진 행을 합치면 다른 배관의 값이 사라진다.
+두 출처를 함께 쓰면 `(m.origin, m.target, m.quantity)`로 찾는다. Plant Tags 시험에서는 태그 106개에서 실측 33개와 해석 79개를 읽었다. 유량계 하나를 네 배관에 연결하면 같은 NodeId로 네 행이 나오기 때문이다. NodeId로 중복을 제거하면 그중 세 배관의 값이 빠진다.
 
 ```python
 rows = get_latest_measurements()
@@ -76,12 +76,11 @@ model = index.get(("HYSYS", "Stream 1", "Pressure"))
 
 ## 매핑 후 자동 반영
 
-아래 코드는 연결하기 전부터 실행해 둔다. 수신 중이면 1초에 한 번 선택한 출처의 목록을 읽고 **(측정 대상, 측정 항목)** 쌍으로 찾을 수 있게 정리한다. 500개를 사용해도 한 번만 읽는다. 이름은 공백과 대소문자까지 일치해야 한다. `Mass Flow`와 `MassFlow`는 서로 다른 항목이다.
+아래 예제는 1초마다 선택한 출처의 측정값을 한 번에 읽어 `(측정 대상, 측정 항목)`으로 찾을 수 있게 정리한다. 화면에 500개를 표시해도 함수는 한 번만 호출한다. 이름은 대소문자와 공백까지 일치해야 한다. 예를 들어 `Mass Flow`와 `MassFlow`는 서로 다른 항목이다.
 
 ```python
 import asyncio
 import hd_opcua_bridge as bridge
-
 
 def read_values(origin=""):
     values = {}
@@ -97,7 +96,6 @@ def read_values(origin=""):
             status = "Missing" if m.status == "Live" else m.status
             values[key] = (None, m.unit, status)
     return values
-
 
 async def follow_bridge(on_update, get_origin):
     loop = asyncio.get_running_loop()
@@ -117,7 +115,7 @@ async def follow_bridge(on_update, get_origin):
         await asyncio.sleep(0.1)
 ```
 
-`on_update(연결 상태, 수신 상태, 이번 측정값)`는 그래픽 확장에서 제공하는 일반 함수다. 매번 새 목록으로 교체해야 매핑을 해제하거나 이름을 바꾼 항목에 이전 값이 남지 않는다. 예를 들어 아래 메서드는 압력 하나를 읽는다.
+그래픽 확장에서 정의한 `on_update`는 연결 상태, 수신 상태, 이번에 읽은 측정값을 받는다. 매번 목록을 통째로 교체하면 매핑을 해제하거나 이름을 바꾼 항목에 이전 값이 남지 않는다. 다음은 Stream 1의 압력을 읽는 예다.
 
 ```python
 def on_readings(self, connection, reception, values):
@@ -132,7 +130,7 @@ def on_readings(self, connection, reception, values):
         self.pressure = value
 ```
 
-위의 `on_readings`와 아래 두 메서드는 같은 그래픽 확장 클래스에 둔다. 이미 `on_startup`과 `on_shutdown`이 있으면 각각의 본문에 추가한다. 설정 창을 열 때마다 작업을 만들면 같은 측정값을 여러 번 읽게 된다.
+`on_readings`와 아래 두 메서드는 같은 그래픽 확장 클래스에 둔다. 기존 `on_startup`과 `on_shutdown`이 있으면 각 메서드 안에 해당 코드를 넣는다. 설정 창을 다시 열 때마다 갱신 작업을 추가하면 조회가 중복된다.
 
 ```python
 def on_startup(self, ext_id):

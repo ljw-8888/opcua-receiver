@@ -1,22 +1,22 @@
-# 시각화 Extension에서 측정값 받기
+# USDA Translator에서 측정값 읽기
 
-Translator가 수신기의 USDA를 읽어 전체 태그를 변환해 둔다. 같은 Kit 앱에서 `get_latest_measurements()`를 호출하면 메모리에 있는 최근 한 회분을 바로 받는다.
+수신기가 저장한 USDA를 Translator에서 열면 같은 Kit 앱의 그래픽 확장이 `hd_usda_translator.get_latest_measurements()`로 최신 측정값을 읽을 수 있다. [Kit Bridge에서 직접 수신하는 경우](../../hd.opcua.bridge/docs/graphics.md)에는 `hd_opcua_bridge` 모듈을 사용한다.
 
 ![시각화 확장이 1초마다 전체 측정값을 요청하고 받은 목록을 화면에 적용하는 과정](measurement-api.svg)
 
 ## 오버레이로 확인하기
 
-1. **Window → Live USDA Translator**를 열고 `Open USDA...` 버튼으로 수신기가 갱신하는 파일을 고른다. **Load JSON...**에서 같은 서버의 매핑 파일을 고른다. [시험 서버용 JSON](../../../translator/test-server/test-server-mapping.json)
+1. **Window → Live USDA Translator → Open USDA...**에서 수신기가 갱신하는 파일을 고른다. **Load JSON...**에서 같은 서버의 매핑을 연다. [Telemetry 매핑 JSON](../../../translator/test-server/test-server-mapping.json)
 2. **Badge tags**에서 첫 줄을 누르고 압력 태그를 고른다. 시험 서버의 `s=Stream/1/Pressure`가 `4.575 barG`이면 첫 줄에 **Stream 1 Pressure: 4.575 barG**가 뜬다.
 3. 다른 줄에 온도를 고르면 두 값을 함께 볼 수 있다. 배지에서 어떤 줄을 바꿔도 시각화 확장이 받는 목록에는 파일의 모든 태그가 들어 있다.
 
 배지도 아래 그래픽 확장 예제와 같은 방식으로 값을 찾는다. 매초 한 번 받은 목록을 `(m.target, m.quantity)`로 묶고, 첫 줄에 연결한 `("Stream 1", "Pressure")`의 값·단위를 쓴다. 파일에 같은 대상·항목이 여럿이면 그 줄에 **태그 중복**이 뜬다. **Badge tags**에서 원하는 출처를 직접 고르면 그 줄은 해당 출처만 표시한다. [전체 목록을 받는 코드](../hd_usda_translator/extension.py) · [배지의 줄을 갱신하는 코드](../hd_usda_translator/overlay.py)
 
-숫자로 보려면 수신기가 저장 중인 파일을 연다. 함께 제공한 예제 파일은 수신을 종료한 시점이어서 **Stopped**가 뜬다. [배지 화면과 조작 방법](README.md)
+실시간 수신값을 보려면 수신기가 갱신 중인 파일을 연다. 저장소에 포함된 예제는 수신 종료 후 저장한 파일이므로 **Stopped**로 표시된다. [배지 가이드](README.md)
 
 ## 다른 Kit 확장에서 사용
 
-1. 수신기와 Translator를 켜 둔 Kit 앱에 그래픽팀의 시각화 확장을 추가한다. 시각화 확장의 `extension.toml`에 아래 의존성을 넣는다.
+1. 같은 Kit 앱에서 그래픽 확장을 실행한다. 그래픽 확장의 `extension.toml`에 아래 의존성을 추가한다.
 2. Translator에서 수신기가 갱신하는 USDA를 연다. **Load JSON...**으로 매핑을 적용하고 배지에서 값을 확인한다.
 3. 시각화 확장의 갱신 루프에서 `get_latest_measurements()`를 한 번 호출한다.
 
@@ -30,7 +30,6 @@ Translator가 수신기의 USDA를 읽어 전체 태그를 변환해 둔다. 같
 ```python
 import asyncio
 from hd_usda_translator import get_latest_measurements
-
 
 async def update_labels(labels, key_for=lambda m: (m.target, m.quantity)):
     while True:
@@ -48,7 +47,7 @@ async def update_labels(labels, key_for=lambda m: (m.target, m.quantity)):
 
 확장의 `on_startup()`에서 라벨을 만든 뒤 `self.task = asyncio.ensure_future(update_labels(labels))`로 시작한다. `on_shutdown()`에서는 `self.task.cancel()`로 끝낸다.
 
-실측과 시뮬레이션이 모두 `Stream 1 / Pressure`로 들어오면 두 행 모두 `Duplicate`가 되고 값은 `None`이다. 그래픽 확장에서 두 값을 함께 쓰려면 원본 경로와 Namespace URI를 확인하고, 매핑에서 대상을 `Stream 1 실측`과 `Stream 1 시뮬레이션`처럼 구분한다. 새 설정을 불러오면 각 행에서 값을 받을 수 있다. 배지에서 특정 출처를 선택해도 다른 확장으로 전달하는 매핑은 바뀌지 않는다.
+USDA Translator에서 실측과 해석 두 태그를 모두 `Stream 1 / Pressure`로 매핑하면 두 행 모두 `Duplicate`로 표시되고 값은 `None`이다. 태그 정의서를 확인해 대상과 항목을 구분한다. 같은 이름으로 두 출처를 함께 쓰려면 [Kit Bridge의 출처별 조회](../../hd.opcua.bridge/docs/graphics.md#실측과-해석-구분)를 사용한다.
 
 ## 반환값
 
@@ -62,7 +61,7 @@ async def update_labels(labels, key_for=lambda m: (m.target, m.quantity)):
 | 수신기가 저장 종료 / 연결 끊김 / 품질 이상 | 해당 행의 `value`는 `None`이며 `status`로 이유를 확인한다. 파일의 발행 시각이 제한 시간을 넘으면 `No update`다. |
 | 파일 선택 전 / 경로 변경 직후 / 읽기 실패 / Translator에서 **Stop** | 빈 튜플 `()`을 받는다. 이전 값을 화면에서 현재값으로 유지하지 않는다. |
 
-한 회분에는 파일에 담긴 태그별 최신값이 들어 있다. 각 태그의 실제 수신 시각은 다를 수 있다. 현장 태그를 어느 설비에 연결할지는 실제 태그 정의를 확인한 뒤 정한다. [현장 태그 적용 가이드](updating-the-parser.md)
+목록에는 태그마다 가장 최근에 수신한 값이 담긴다. 같은 호출에서 받은 행도 수신 시각은 다를 수 있다. [태그 구조가 달라졌을 때 확인할 항목](updating-the-parser.md)
 
 ## 저장된 샘플 확인
 

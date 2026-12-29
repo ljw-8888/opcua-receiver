@@ -1,10 +1,10 @@
-# Omniverse Kit 확장 사용 가이드
+# OPC UA 수신기 · Omniverse Kit
 
-USD Composer 등 Python 3.12를 내장한 x86-64용 GUI Kit 앱에서 사용한다. 씬을 열기 전에도 서버에 연결해 값을 보거나 파일로 저장할 수 있다.
+수신기에서 서버에 접속하면 씬을 열기 전에도 태그 값을 볼 수 있다. 원본은 Excel이나 USDA로 저장한다. 그래픽 확장에서 실시간 측정값을 바로 읽으려면 [Kit Bridge](../../hd.opcua.bridge/docs/README.md)를 사용한다.
 
 ## 확장 등록
 
-Kit을 실행할 PC에서 저장소를 복제하고, 같은 Kit 앱에 **OPC UA Receiver**와 **Live USDA Translator**를 등록한다. 검색 경로에 넣을 폴더는 두 확장을 담고 있는 `opcua-receiver/exts`다. [Kit 확장 등록 순서](https://github.com/ljw-8888/opcua-receiver/blob/v0.3.1/README.md#omniverse-kit에서-시작하기)
+Python 3.12를 내장한 x86-64용 Kit 앱에서 **Window → Extensions → 설정 → Extension Search Paths**에 저장소의 `exts` 폴더를 추가한다. **OPC UA Receiver**를 켠다. USDA를 읽어 값을 변환할 때는 **Live USDA Translator**도 함께 켠다. [Kit 확장 등록 순서](../../../README.md#omniverse-kit에서-시작하기)
 
 수신기 설정은 **Window → OPC UA Settings**에서 다시 열 수 있다. 수신기만 개별 설치하려면 [Kit 수신기 ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.3.1/hd.opcua.receiver-0.3.1.zip)을 풀고 그 안의 `exts`를 등록한다.
 
@@ -18,11 +18,11 @@ Kit을 실행할 PC에서 저장소를 복제하고, 같은 Kit 앱에 **OPC UA 
 
 ## 서버 연결과 태그 선택
 
-**서버 연결** 탭에 Endpoint URL을 입력하고 **연결**을 누른다. 공개 시험 주소는 `opc.tcp://218.52.73.150:4840`다. 캡처에서는 Kit와 같은 컴퓨터에 서버를 띄웠다. 인증서나 계정이 필요한 서버는 접속 전에 **보안 및 인증**에서 보안 정책과 인증 방식을 설정한다.
+**서버 연결**에 Endpoint URL을 입력하고 **연결**을 누른다. 시험 서버 주소는 `opc.tcp://218.52.73.150:4840`이다. 아래 화면에서는 Kit와 같은 PC에서 서버를 실행했다. 인증서나 계정이 필요하면 먼저 **보안 및 인증**에서 보안 정책과 인증 방식을 선택한다.
 
 ![Kit의 보안 및 인증 탭. 시험 서버의 보안 정책은 None, 사용자 인증은 Anonymous다.](security.png)
 
-연결되면 왼쪽 **서버 항목**에서 화살표를 눌러 하위 그룹을 펼친다. 그룹 이름을 누르면 표 위에 현재 경로가 표시된다. 아래 화면에서는 **Objects → Telemetry**를 열고 `Stream/1/`을 검색한 뒤 `Stream/1/Pressure`를 체크했다.
+접속 후 **서버 항목 → Objects**를 펼친다. Plant Tags는 **DCS**, Equipment Code는 **D07**을 고르고 **하위 포함**을 켠다. 아래 화면은 Telemetry에서 `Stream/1/`을 검색해 `Stream/1/Pressure`를 체크한 예다.
 
 ![Objects / Telemetry 그룹의 검색 결과에서 압력을 선택한 Kit 설정 창](browse.png)
 
@@ -32,11 +32,17 @@ Kit을 실행할 PC에서 저장소를 복제하고, 같은 Kit 앱에 **OPC UA 
 
 수신 중 서버에 자동으로 재연결하면 수신 대상까지의 경로를 먼저 복원한다. 다른 설비까지 찾으려면 **조회한 태그 → 다시 조회**를 누른다.
 
-**목록 내보내기**는 현재 검색 결과와 경로 상세를 새 Excel 파일에 기록한다. **선택 저장**은 수신할 태그 목록을 새 JSON 파일에 저장한다. 데스크톱에서 저장한 목록도 쓸 수 있다. 같은 서버에서 태그를 조회하고 **선택 불러오기**를 누른 뒤, 일치·미조회·변경 건수를 확인한다. **목록에 추가**를 누르면 일치한 항목만 기존 선택에 추가된다.
+| 메뉴 | 파일 | 동작 |
+|---|---|---|
+| 목록 내보내기 | Excel | 현재 검색 결과와 경로 상세를 저장한다. |
+| 선택 저장 | JSON | 수신할 태그로 체크한 목록을 저장한다. |
+| 선택 불러오기 | JSON | 저장한 목록을 서버와 대조한다. **목록에 추가**를 누르면 일치한 태그만 기존 선택에 추가된다. |
+
+데스크톱 수신기에서 저장한 수신 목록도 같은 서버에 연결한 뒤 불러올 수 있다.
 
 ### 태그 주소로 추가하기
 
-**태그 관리**에서 Namespace URI와 NodeId를 입력하고 **등록**을 누른다. 화면에 보이는 온도의 주소는 `urn:hd:opcua:test:v1`, `s=Stream/1/Temperature`다. 표시명과 단위는 선택 사항이다. 서버가 제공한 단위는 그대로 쓴다. 단위가 없을 때만 확인한 단위를 입력한다. 수신값은 환산하지 않는다.
+**태그 관리**에서 Namespace URI와 NodeId를 입력하고 **등록**을 누른다. Telemetry의 온도 태그는 `urn:hd:opcua:test:v1`과 `s=Stream/1/Temperature`다. 표시명과 단위는 선택 사항이다. 서버에서 단위를 제공하면 그대로 쓴다. 직접 입력한 단위는 표시용이며 수신값은 달라지지 않는다.
 
 위쪽 등록 목록에서 온도를 체크한 뒤 **선택한 등록 태그를 수신 목록에 추가**를 누른다. 아래쪽에 압력과 온도가 함께 보인다. 이번 수신에서 빼려면 아래쪽 체크를 푼다. 위쪽 등록 정보는 서버 주소별로 보관된다.
 
