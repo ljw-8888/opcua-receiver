@@ -40,11 +40,20 @@ Bridge에서는 **변환 결과**에서 측정값을 확인한다. 설비별 화
 
 ## 그래픽 확장에서 값을 가져오는 방법을 물으면
 
-Kit Bridge 연동은 [기존 설비 화면에 연결하는 코드](exts/hd.opcua.bridge/docs/graphics.md)를 먼저 읽는다. 설비 화면은 그래픽 확장에서 구성한다. Bridge의 공개 함수로 측정값과 수신 상태를 확인한다.
+### Kit Bridge에서 자동으로 값 받기
 
-구현 요청을 받으면 기존 라벨의 생성 위치와 화면이 닫히는 시점을 확인한다. Bridge **변환 결과**에 나온 대상과 항목을 기존 위젯에 연결한다. 예제의 배관 번호나 측정 항목을 고정하지 않는다. 한 주기에 전체 목록을 한 번 읽고 순서와 관계없이 각 항목을 갱신한다. 값 0, 행 누락, 중복, 통신 단절과 복구, 창을 다시 열었을 때 갱신 작업이 중복되지 않는지 확인한다. 연동 설명만 요청했다면 직접 PC를 조작한다고 가정하지 말고 반환 객체 한 행과 여러 라벨을 갱신하는 코드를 함께 보여 준다.
+먼저 [그래픽 확장 연동 예제](exts/hd.opcua.bridge/docs/graphics.md)를 읽는다. 기존 Kit 앱과 같은 프로세스에서 `hd.opcua.bridge`를 의존성에 추가하고 `import hd_opcua_bridge as bridge`를 사용한다. Kit Bridge를 쓸 때는 아래 USDA 경로와 혼용하지 않는다.
 
-Kit Bridge를 쓰는 경우 [Bridge 연동 예제](exts/hd.opcua.bridge/docs/README.md#그래픽-확장에서-읽기)를 기준으로 설명한다. 그래픽 확장의 의존성은 `hd.opcua.bridge`, 함수는 `from hd_opcua_bridge import get_latest_measurements`다. 기존 Kit 화면의 연동 버튼에는 `hd_opcua_bridge.show_settings`를 연결한다. **직접 연결 설정**으로 시작하거나 **기존 설정 불러오기**에서 프로젝트 JSON을 고른다. 아래의 대상·항목을 이용한 화면 연결 방식은 두 경로가 같다. USDA를 사용하는 경우에는 아래 Translator의 모듈명과 파일 절차를 따른다.
+- **연결** 요청은 `bridge.show_settings()`로 처리한다. 설정 창이 열리면 직접 연결하거나 기존 프로젝트를 불러온다. 창이 열린 것만으로는 서버에 연결됐다고 판단할 수 없다.
+- **자동 반영**이 기본이다. 그래픽 확장 시작 시 예제의 `follow_bridge(on_update)` 작업을 한 번 등록하고 종료할 때 취소한다. 매핑 완료 버튼이나 별도 그래픽 연동 동작을 기다리지 않는다. 수신 중 태그 하나를 매핑하면 다음 조회에 그 값부터 반영한다. 프로젝트 복원, 매핑 변경과 해제, 재연결도 같은 작업에서 처리한다.
+- **조회**는 `get_connection_state()`가 `Connected`이고 `get_reception_state()`가 `Live`일 때 갱신 한 번에 `get_latest_measurements()` 한 번이다. 예제는 1초마다 전체 목록을 읽고 `(m.target, m.quantity)`로 찾는다. 행 순서나 NodeId를 다시 파싱하지 않는다. 예를 들어 `("Stream 1", "Pressure")`가 맞으면 `m.value`, `m.unit`을 사용한다.
+- **검증**은 행마다 수행한다. `m.status == "Live"`, `m.value is not None`, 예상 단위 일치를 확인한다. 0은 유효하다. 미매핑, 중복, 누락, 품질 이상이면 이전 숫자를 정상값으로 쓰지 않는다. 결과는 매번 교체해 이름이 바뀌거나 해제된 항목이 남지 않게 한다.
+- **해제** 요청은 Kit 메인 스레드에서 `bridge.request_disconnect()`를 호출한다. 반환값은 요청 접수 여부다. `get_connection_state()`가 `Disconnected`가 되면 해제가 끝난다. 수신만 중지하면 `Connected`와 `Stopped`가 함께 나타난다. 창을 닫아도 계속 수신한다. 사용자가 해제한 경우와 통신 장애로 재연결 중인 경우를 구분한다.
+- 구현을 요청받으면 기존 그래픽 확장의 입력 처리와 종료 코드를 확인하고 연결한다. 그래픽 GUI 배치와 표현 규칙은 미리 정하지 않는다. 별도의 OPC UA 접속, USDA 파일, 그래픽 연동 버튼은 필요 없다.
+
+## USDA 파일을 사용하는 경우
+
+Kit 수신기와 Translator를 사용하는 경우에만 아래 예제를 따른다. Bridge를 사용하는 질문에는 위 공개 함수와 [자동 반영 코드](exts/hd.opcua.bridge/docs/graphics.md#매핑-후-자동-반영)를 안내한다.
 
 ### 압력 태그 하나가 화면까지 가는 과정
 

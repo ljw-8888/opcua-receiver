@@ -55,26 +55,47 @@ class BridgeChecks(unittest.TestCase):
         self.assertIn("신규 1    변경 1    동일 0", import_summary(kinds, {a, b}))
         self.assertIn("선택 0개", import_summary(kinds, set()))
 
-    def test_guide_refresh_handles_missing_zero_and_duplicates(self):
+    def test_guide_reads_once_and_replaces_removed_changed_or_invalid_rows(self):
         from unittest.mock import patch
         guide = (ROOT / "exts/hd.opcua.bridge/docs/graphics.md").read_text(encoding="utf8")
         snippets = [block.split("```", 1)[0] for block in guide.split("```python\n")[1:]]
-        code, = (block for block in snippets if "def refresh(labels):" in block)
         scope = {}
-        calls, rows = [], []
-        def read():
-            calls.append(1)
-            return tuple(rows)
-        with patch.object(api, "get_latest_measurements", read):
-            exec(compile(code, "graphics.md", "exec"), scope)
-        labels = {("Stream 1", "Pressure"): SimpleNamespace(text="old")}
-        label = next(iter(labels.values()))
-        pressure = SimpleNamespace(target="Stream 1", quantity="Pressure", value=0, unit="barG", status="Live")
-        for new_rows, expected in (([pressure], "0 barG"), ([pressure, pressure], "태그 중복"), ([], "매핑 없음")):
-            rows[:] = new_rows
-            scope["refresh"](labels)
-            self.assertEqual(label.text, expected)
-        self.assertEqual(len(calls), 3)
+        for code in snippets:
+            if "def read_values():" in code or "def on_readings(" in code:
+                exec(compile(code, "graphics.md", "exec"), scope)
+        obj = SimpleNamespace()
+        row = SimpleNamespace(target="Stream 1", quantity="Pressure", value=0, unit="barG", status="Live")
+        other = SimpleNamespace(**(vars(row) | {"target": "Stream 10", "value": 5}))
+        cases = [
+            ((other, row), 0), ((row, row), None), ((), None),
+            ((SimpleNamespace(**(vars(row) | {"unit": "Pa"})),), None),
+            ((SimpleNamespace(**(vars(row) | {"status": "Bad"})),), None),
+            ((SimpleNamespace(**(vars(row) | {"value": None})),), None),
+            ((row, other), 0), ((other,), None),
+        ]
+        with patch.object(api, "get_latest_measurements") as read:
+            for rows, expected in cases:
+                read.return_value = rows
+                scope["on_readings"](obj, "Connected", "Live", scope["read_values"]())
+                self.assertEqual(obj.pressure, expected)
+            self.assertEqual(read.call_count, len(cases))
+            read.return_value = (row, row)
+            self.assertEqual(scope["read_values"]()[("Stream 1", "Pressure")][2], "Duplicate")
+
+    def test_public_calls_do_not_open_settings_for_disconnect(self):
+        from unittest.mock import Mock, patch
+        owner = Mock()
+        owner.request_disconnect.return_value = True
+        owner.connection_state.return_value = "Connected"
+        owner.reception_state.return_value = "Stopped"
+        with patch.object(api, "_owner", owner):
+            self.assertEqual(api.get_connection_state(), "Connected")
+            self.assertEqual(api.get_reception_state(), "Stopped")
+            self.assertTrue(api.request_disconnect())
+            owner.request_disconnect.assert_called_once_with()
+            owner.show.assert_not_called()
+            api.show_settings()
+            owner.show.assert_called_once_with()
 
     def test_show_the_parent_of_each_tag_and_keep_full_paths(self):
         def route(*names):
@@ -125,6 +146,8 @@ class BridgeChecks(unittest.TestCase):
 
     def test_no_stale_provider(self):
         self.assertEqual(api.get_latest_measurements(), ())
+        self.assertFalse(api.request_disconnect())
+        self.assertEqual(api.get_connection_state(), "Disconnected")
         self.assertEqual(api.get_reception_state(), "Stopped")
 
     def test_reconnection_never_advertises_old_values_as_live(self):
@@ -203,6 +226,25 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(load_project(self.path).choices())
         self.assertFalse(b.unresolved)
         self.assertFalse(b.dirty)
+
+    async def test_first_failure_does_not_loop(self):
+        import socket
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            endpoint = f"opc.tcp://127.0.0.1:{unused.getsockname()[1]}"
+            with self.assertRaises(ConnectionError):
+                await self.b.connect(endpoint, {}, timeout=7)
+        self.assertEqual(self.b.log.attempt, 1)
+        self.assertFalse(self.b.rx.worker)
+        self.assertFalse(self.b.connected)
+
+    async def test_disconnect_always_releases_even_if_catalog_changed(self):
+        from unittest.mock import AsyncMock, patch
+        rx = SimpleNamespace(worker=True, disconnect=AsyncMock())
+        with patch.object(self.b, "rx", rx), patch.object(self.b, "export_project", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                await self.b.disconnect()
+        rx.disconnect.assert_awaited_once()
 
     async def test_credentials_not_persisted(self):
         self.b.mode, self.b.auth = "Basic256Sha256 / SignAndEncrypt", "Username / Password"

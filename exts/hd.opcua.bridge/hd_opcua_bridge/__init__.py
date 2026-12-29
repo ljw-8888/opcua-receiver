@@ -1,4 +1,4 @@
-"""Read-only Bridge API. No implicit connection, file access or dependency on a viewport."""
+"""Kit Bridge session controls and read-only measurements. No viewport dependency."""
 _owner = None
 
 
@@ -11,9 +11,22 @@ def get_latest_measurements():
 def get_reception_state():
     """Check subscription availability without walking the measurement rows."""
     owner = _owner
-    return owner.b.reception_state() if owner is not None else "Stopped"
+    return owner.reception_state() if owner is not None else "Stopped"
+
+
+def get_connection_state():
+    """OPC UA session state, independent of whether any tags are subscribed."""
+    owner = _owner
+    return owner.connection_state() if owner is not None else "Disconnected"
+
+
+def request_disconnect():
+    """Request teardown on Kit's main loop. False if already idle or disconnecting."""
+    owner = _owner
+    return owner.request_disconnect() if owner is not None else False
 
 
 def show_settings():
+    """Open the Bridge window from Kit's main thread without forcing a reconnect."""
     if _owner is not None:
         _owner.show()

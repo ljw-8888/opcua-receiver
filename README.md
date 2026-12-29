@@ -119,7 +119,9 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 - **직접 연결 설정**에서 서버에 연결하고 **수신 태그 → 태그 매핑 → 변환 결과** 순으로 확인한다. **연결 설정 저장**을 누르면 서버 주소와 수신 목록, 매핑이 프로젝트 JSON에 저장된다.
 - **기존 설정 불러오기**에서 Windows Bridge 또는 Kit의 프로젝트 JSON을 선택한다. 인증이 필요하면 정보를 입력한다. 태그가 모두 일치하면 수신이 시작되고, 매핑된 태그가 있으면 **변환 결과**가 열린다. [Kit Bridge 사용 방법](exts/hd.opcua.bridge/docs/README.md)
 
-같은 Kit 앱의 그래픽 확장은 `hd_opcua_bridge.get_latest_measurements()`로 전체 측정값을 한 번에 받는다. **변환 결과**의 측정 대상과 측정 항목을 화면에 연결한다. 예를 들어 `("Stream 1", "Pressure")`에 해당하는 행에서 `m.value`와 `m.unit`을 읽으면 해당 배관의 압력과 단위를 표시할 수 있다. [여러 항목을 기존 화면에 연결하는 코드](exts/hd.opcua.bridge/docs/graphics.md)
+같은 Kit 앱의 그래픽 확장은 시작할 때 갱신 작업을 한 번 등록한다. Bridge에서 압력 하나를 매핑하면 다음 조회부터 그 값을 사용할 수 있다. 전체 태그를 다 매핑하거나 별도로 연동을 시작할 필요가 없다.
+
+연결할 때는 `hd_opcua_bridge.show_settings()`, 해제할 때는 `request_disconnect()`를 호출한다. 수신 중에는 `get_latest_measurements()`로 전체 목록을 한 번 읽고 `("Stream 1", "Pressure")`처럼 측정 대상과 항목으로 찾는다. [연결·해제와 측정값 자동 반영 예제](exts/hd.opcua.bridge/docs/graphics.md)
 
 Kit에서 수신을 시작한 뒤 Script Editor에서 [측정값 확인 스크립트](kit-tools/check_running_bridge.py)를 실행하면 5초간 태그 수와 상태별 개수가 표시된다. Bridge 창을 숨긴 상태에서도 확인할 수 있다.
 

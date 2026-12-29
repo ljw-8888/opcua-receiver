@@ -226,6 +226,10 @@ class Bridge:
                     self.rx.pull()
                     if self.connected:
                         break
+                    # A failed first handshake is actionable. Keep automatic retries
+                    # only for a session that was successfully established.
+                    if not self.rx.connections and self.log.failure:
+                        raise ConnectionError(self.log.failure)
                     if self.rx.task.done():
                         self.rx.task.result()
                         raise ConnectionError("연결이 종료됐습니다.")
@@ -241,17 +245,20 @@ class Bridge:
             raise
 
     async def disconnect(self):
-        if self.rx.worker and not self.needs_review:
-            data = self.export_project()
-            self.saved_originals = data.originals
-            self.records = {tag_files.address_key(r["namespace_uri"], r["node_id"]): r
-                            for r in data.selection["tags"]}
-            self.needs_review = bool(self.records)
-        self.pending = None
-        self.chosen.clear()
-        self.registered.clear()
-        self.overrides.clear()
-        await self.rx.disconnect()
+        try:
+            if self.rx.worker and not self.needs_review:
+                data = self.export_project()
+                self.saved_originals = data.originals
+                self.records = {tag_files.address_key(r["namespace_uri"], r["node_id"]): r
+                                for r in data.selection["tags"]}
+                self.needs_review = bool(self.records)
+        finally:
+            # A stale catalog must never prevent closing a live session.
+            self.pending = None
+            self.chosen.clear()
+            self.registered.clear()
+            self.overrides.clear()
+            await self.rx.disconnect()
 
     async def shutdown(self):
         if not self.closed:
@@ -361,7 +368,12 @@ class Bridge:
     def diagnostics(self, path):
         frame = self.rx.frame
         if frame:
-            times = [t.process_ms for t in frame.timings.values()]
-            if times:
-                self.log.record(f"PC 수신 → 변환  {len(times)}개   중앙값 {median(times):.1f} ms   최대 {max(times):.1f} ms")
+            for name, elapsed in (
+                ("서버 발행 → 수신 (추정)", lambda t: t.from_send(t.accepted)),
+                ("수신 → 변환", lambda t: t.process_ms),
+                ("서버 발행 → 변환 (추정)", lambda t: t.from_send(t.converted)),
+            ):
+                times = [v for t in frame.timings.values() if (v := elapsed(t)) is not None]
+                if times:
+                    self.log.record(f"{name}  {len(times)}개   중앙값 {median(times):.1f} ms   최대 {max(times):.1f} ms")
         self.log.save(path)
