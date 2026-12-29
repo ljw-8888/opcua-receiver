@@ -44,7 +44,7 @@ Bridge에서는 **변환 결과**에서 측정값을 확인한다. 설비별 화
 
 먼저 [그래픽 확장 연동 예제](exts/hd.opcua.bridge/docs/graphics.md)를 읽는다. 기존 Kit 앱과 같은 프로세스에서 `hd.opcua.bridge`를 의존성에 추가하고 `import hd_opcua_bridge as bridge`를 사용한다. Kit Bridge를 쓸 때는 아래 USDA 경로와 혼용하지 않는다.
 
-- **연결** 요청은 `bridge.show_settings()`로 처리한다. 설정 창이 열리면 직접 연결하거나 기존 프로젝트를 불러온다. 창이 열린 것만으로는 서버에 연결됐다고 판단할 수 없다.
+- **연결** 요청은 `bridge.show_settings()`로 처리한다. Kit 시작 시 확장이 로드돼도 서버에 접속하지 않는다. 사용자가 시작 화면에서 직접 연결하거나 기존 설정을 선택해야 한다. 해제 후 다시 연결할 때도 같은 함수를 호출한다. **최근 설정 → 연결**을 누르면 태그를 대조하고 모두 일치할 때 수신과 매핑이 이어진다. 저장하지 않은 작업은 **이어서 편집**으로 연다.
 - **자동 반영**이 기본이다. 그래픽 확장 시작 시 예제의 `follow_bridge(on_update, get_origin)` 작업을 한 번 등록하고 종료할 때 취소한다. 매핑 완료 버튼이나 별도 그래픽 연동 동작을 기다리지 않는다. 수신 중 태그 하나를 매핑하면 다음 조회에 그 값부터 반영한다. 프로젝트 복원, 매핑 변경과 해제, 재연결도 같은 작업에서 처리한다.
 - **조회**는 `get_connection_state()`가 `Connected`이고 `get_reception_state()`가 `Live`일 때 갱신 한 번에 `get_latest_measurements()` 한 번이다. 예제는 기본 1초마다 한 출처의 목록을 읽고 `(m.target, m.quantity)`로 찾는다. 행 순서나 NodeId를 다시 파싱하지 않는다. 예를 들어 `("Stream 1", "Pressure")`가 맞으면 `m.value`, `m.unit`을 사용한다.
 - **실측과 해석**을 구분할 때는 `bridge.get_latest_measurements("HYCONIS")`와 `bridge.get_latest_measurements("HYSYS")` 중 선택한 출처만 호출한다. 전환할 때 재접속하거나 구독을 바꾸지 않는다. 선택한 쪽에 없는 값은 다른 출처나 이전 값으로 채우지 않는다. 출처 미지정은 `""`, 전체는 인수 생략이다. 전체를 함께 쓸 때는 `(m.origin, m.target, m.quantity)`로 구분한다. 태그명으로 출처를 추정하지 않는다.

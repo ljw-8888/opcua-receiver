@@ -1,5 +1,6 @@
 """Exercise the same Bridge core as the extension with no Omniverse or OPC UA host."""
 import asyncio
+import json
 from dataclasses import asdict, replace
 from pathlib import Path
 import sys
@@ -266,6 +267,105 @@ class BridgeChecks(unittest.TestCase):
         self.assertEqual(b.reception_state(), "Waiting")
         rx.selected.clear()
         self.assertEqual(b.reception_state(), "Stopped")
+
+
+class ConnectionScreen(unittest.IsolatedAsyncioTestCase):
+    """Exercise connection entry points without a Kit window or network."""
+
+    async def asyncSetUp(self):
+        from unittest.mock import patch
+
+        class StringModel:
+            def __init__(self, value):
+                self.as_string = value
+
+            def set_value(self, value):
+                self.as_string = value
+
+        ui = SimpleNamespace(SimpleStringModel=StringModel)
+        with patch.dict(sys.modules, {"omni": SimpleNamespace(ui=ui), "omni.ui": ui}):
+            from hd_opcua_bridge.panel import Panel
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name) / "plant.project.json"
+        self.prefs = Path(tmp.name) / "preferences.json"
+        self.prefs.write_text(json.dumps(dict(recent=str(self.project), start=True,
+                                              restore=True, approved="old")), encoding="utf-8")
+        self.panel = Panel(asyncio.get_running_loop(), self.prefs)
+        self.addAsyncCleanup(self.panel.b.shutdown)
+
+    async def test_legacy_preferences_only_restore_the_shortcut(self):
+        p = self.panel
+        self.assertTrue(p.home)
+        self.assertIsNone(p.b.rx.worker)
+        self.assertIsNone(p.b.project_path)
+        self.assertEqual(p.recent, self.project)
+        p.b.endpoint = URL
+        p.b.save(self.project)
+        p.remember()
+        self.assertEqual(json.loads(self.prefs.read_text(encoding="utf-8")), {"recent": str(self.project)})
+
+    async def test_disconnect_returns_home_and_recent_connection_resumes_matching_tags(self):
+        from unittest.mock import AsyncMock, patch
+        p = self.panel
+        p.b.endpoint = URL
+        entry = dict(namespace_uri="urn:example", node_id="i=4", routes=[], browse_name="A",
+                     server_unit="", data_type="Double", alias="", unit_override="")
+        p.b.records = {address_key("urn:example", "i=4"): entry}
+        p.b.needs_review = True
+        p.b.save(self.project)
+        p.remember()
+        p.configure()
+        p.set_home(False)
+        await p.disconnect(None)
+        self.assertTrue(p.home)
+        self.assertFalse(p.dirty())
+        self.assertEqual(p.latest(), ())
+        with patch.object(p.b, "connect", AsyncMock(return_value=(1, [], [], []))), \
+                patch.object(p.b, "approve") as approve, patch.object(p.b, "start") as start:
+            await p.new_setup(p.recent)
+            self.assertFalse(p.home)
+            approve.assert_called_once()
+            start.assert_called_once()
+
+    async def test_unsaved_setup_survives_disconnect_and_requires_confirmation(self):
+        from unittest.mock import patch
+        p = self.panel
+        p.reset()
+        p.set("endpoint", URL)
+        p.b.endpoint = URL
+        await p.disconnect(None)
+        self.assertTrue(p.home)
+        self.assertTrue(p.dirty())
+        with patch.object(p, "confirm") as confirm:
+            p.new_setup()
+            confirm.assert_called_once()
+        p.resume_setup()
+        self.assertFalse(p.home)
+        self.assertEqual(p.value("endpoint"), URL)
+        self.assertIsNone(p.b.rx.worker)
+
+    async def test_pending_review_does_not_replace_recent_project(self):
+        from unittest.mock import AsyncMock, patch
+        p = self.panel
+        p.b.endpoint = URL
+        p.b.save(self.project)
+        p.remember()
+        other = self.project.with_name("changed.project.json")
+        entry = dict(namespace_uri="urn:example", node_id="i=4", routes=[], browse_name="A",
+                     server_unit="", data_type="Double", alias="", unit_override="")
+        p.b.records = {address_key("urn:example", "i=4"): entry}
+        p.b.needs_review = True
+        p.b.save(other)
+        p.reset()
+        p.set_home(True)
+        with patch.object(p.b, "connect", AsyncMock(return_value=(0, ["i=4"], [], []))), \
+                patch.object(p, "visible", return_value=True), patch.object(p, "confirm") as confirm:
+            await p.new_setup(other)
+            confirm.assert_called_once()
+            self.assertTrue(p.retry_review)
+            self.assertEqual(p.recent, self.project)
+            self.assertEqual(json.loads(self.prefs.read_text(encoding="utf-8"))["recent"], str(self.project))
 
 
 class Projects(unittest.IsolatedAsyncioTestCase):

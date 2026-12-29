@@ -1,7 +1,6 @@
 """Dockable Kit controls. Only this module and extension.py own UI objects."""
 import asyncio
 import inspect
-import hashlib
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -118,11 +117,13 @@ class Panel:
         self.loop = loop
         self.b = Bridge(loop)
         self.settings = settings
-        self.options = {}
+        self.recent = None
         if settings.is_file():
             try:
-                saved = json.loads(settings.read_text(encoding="utf-8"))
-                self.options = {k: v for k, v in saved.items() if k in ("recent", "restore", "start", "approved")}
+                # Older preferences also contained startup instructions. Only keep the shortcut.
+                recent = json.loads(settings.read_text(encoding="utf-8")).get("recent")
+                if isinstance(recent, str) and recent:
+                    self.recent = Path(recent)
             except (ValueError, AttributeError, OSError):
                 pass
         self.home = True
@@ -130,16 +131,6 @@ class Panel:
         self.opening = self.retry_review = False
         self.connect_button = None
         self.recent_endpoint = ""
-        self.auto = ui.SimpleBoolModel(False)
-        self.loaded_hash = ""
-        recent = self.options.get("recent")
-        if isinstance(recent, str) and recent:
-            try:
-                self.recent_endpoint = project.load_project(Path(recent)).endpoint
-            except (ValueError, OSError):
-                pass
-        else:
-            self.options.clear()
         self.models = {}
         self.tab = self.page = 0
         self.scope = ROOT_NODE
@@ -209,7 +200,7 @@ class Panel:
 
     def preferred_size(self):
         if self.home:
-            return 650, (295 if self.options.get("recent") else 218) + (54 if self.notice else 0)
+            return 650, (295 if self.recent else 218) + (64 if self.dirty() else 0) + (54 if self.notice else 0)
         if not self.in_workspace:
             if self.security and self.b.mode != "None":
                 return 960, 620
@@ -217,6 +208,11 @@ class Panel:
         return self.work_size
 
     def show(self):
+        if self.home and self.recent and not self.recent_endpoint:
+            try:
+                self.recent_endpoint = project.load_project(self.recent).endpoint
+            except (ValueError, OSError):
+                pass
         if not self.visible() and self.b.active and not self.has_draft():
             self.tab, self.page = (3 if self.b.has_current_mapping else 2), 0
             self.extra = self.stats = self.export_menu = False
@@ -249,7 +245,7 @@ class Panel:
             if previous == self.work_size:
                 self.work_size = (win.width, win.height)
             width, height = size
-            if self.in_workspace:
+            if self.in_workspace and not self.home:
                 width, height = max(width, win.width), max(height, win.height)
             x = max(0, win.position_x + (win.width - width) / 2)
             y = max(0, win.position_y + (win.height - height) / 2)
@@ -272,6 +268,21 @@ class Panel:
             self.confirm("시작 화면", "\n".join(notes), go, "시작 화면으로")
         else:
             return go()
+
+    def new_setup(self, path=None):
+        def begin():
+            return self.open_project(path) if path else self.reset()
+        if self.dirty():
+            self.confirm("연결 설정 변경", "저장하지 않은 설정과 매핑을 버리고 다른 설정으로 진행하시겠습니까?",
+                         begin, "변경 사항 버리기")
+        else:
+            return begin()
+
+    def resume_setup(self):
+        self.set_home(False)
+        self.opening = bool(self.b.records)
+        self.info("편집 중인 매핑을 적용하거나 취소하세요." if self.frozen else
+                  "설정을 저장하거나 서버에 다시 연결하세요.")
 
     def visible(self):
         return self.window and self.window.visible
@@ -366,51 +377,15 @@ class Panel:
         if default:
             self.picker.set_filename(default)
 
-    def remember(self, start=False):
+    def remember(self):
         path = self.b.project_path
-        settings = {"recent": str(path), "restore": start, "start": start}
-        if start:
-            settings["approved"] = self.loaded_hash
+        settings = {"recent": str(path)}
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.settings.with_suffix(".tmp")
         tmp.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.settings)
-        self.options = settings
+        self.recent = path
         self.recent_endpoint = self.b.endpoint
-        self.auto.set_value(start)
-
-    @staticmethod
-    def fingerprint(path):
-        path = Path(path)
-        if path.stat().st_size > 64 * 1024 * 1024:
-            raise ValueError("연결 설정은 64 MB 이하의 JSON 파일을 선택하세요.")
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-
-    def can_auto(self):
-        b = self.b
-        return bool(b.project_path and b.records and not b.unresolved and not self.dirty()
-                    and b.mode == "None" and b.auth == "Anonymous")
-
-    def change_auto(self):
-        enable = not self.auto.as_bool
-        if enable and not self.can_auto():
-            raise ValueError("수신할 태그를 선택한 뒤 연결 설정을 먼저 저장하세요.")
-        if enable and self.fingerprint(self.b.project_path) != self.loaded_hash:
-            raise ValueError("설정 파일이 바뀌었습니다. 다시 불러와 확인하세요.")
-        self.remember(enable)
-        self.info("다음 Kit 시작 시 이 설정으로 자동 수신합니다." if enable else "자동 수신을 껐습니다.")
-
-    async def boot(self):
-        if not (self.options.get("recent") and self.options.get("start") and self.options.get("restore")):
-            return
-        path = Path(self.options["recent"])
-        try:
-            if self.options.get("approved") != self.fingerprint(path):
-                self.info("파일이 변경돼 자동 수신을 보류했습니다. 연결 설정을 다시 불러오세요.", True)
-                return
-            await self.open_project(path, startup=True)
-        except OSError:
-            self.info("최근 설정 파일을 읽을 수 없습니다. 파일 위치를 확인하세요.", True)
 
     def configure(self):
         self.focus = self.frozen = self.draft = None
@@ -426,12 +401,11 @@ class Panel:
         self.extra = self.manual = self.stats = self.security = False
         self.export_menu = self.opening = self.retry_review = False
 
-    async def open_project(self, path, startup=False):
+    async def open_project(self, path):
         path = Path(path)
         if not path.is_file():
             raise ValueError("설정 파일을 찾을 수 없습니다. 다른 파일을 선택하세요.")
         try:
-            digest = self.fingerprint(path)
             self.b.load(path)
         except ValueError as exc:
             try:
@@ -443,25 +417,15 @@ class Panel:
             if isinstance(obj, dict) and "tags" in obj:
                 raise ValueError("태그 목록입니다. 연결 후 ‘수신 태그 → 목록 관리’에서 불러오세요.") from exc
             raise ValueError("연결 설정 JSON 파일을 확인하세요.") from exc
-        if startup and (not self.b.records or self.fingerprint(path) != digest):
-            self.b.reset()
-            self.info("설정 파일이나 수신 목록을 확인한 뒤 다시 불러오세요.", True)
-            return
         self.configure()
-        self.loaded_hash = digest
         self.opening = True
         previous = self.recent_endpoint
         self.set_home(False)
-        approved = digest == self.options.get("approved") and str(path) == self.options.get("recent")
-        self.auto.set_value(approved and bool(self.options.get("start")))
-        if startup and not approved:
-            self.info("파일이 변경돼 자동 수신을 보류했습니다. 설정을 확인하세요.", True)
-            return
         if self.b.mode != "None" or self.b.auth != "Anonymous":
             self.security = True
             self.info("인증 정보를 입력하고 연결하면 저장된 태그를 대조합니다.")
             return
-        if not startup and previous and previous != self.b.endpoint:
+        if previous and previous != self.b.endpoint:
             self.confirm("연결할 서버 확인", f"최근 서버    {previous}\n선택한 설정    {self.b.endpoint}",
                          self.connect, "이 서버에 연결")
             return
@@ -470,8 +434,6 @@ class Panel:
     def reset(self):
         self.b.reset()
         self.configure()
-        self.loaded_hash = ""
-        self.auto.set_value(False)
         self.set_home(False)
         self.info()
 
@@ -492,32 +454,27 @@ class Panel:
         self.guard_draft()
         b = self.b
         keep = ui.SimpleBoolModel(True)
-        eligible = bool(b.chosen or (b.needs_review and b.records)) and not b.unresolved
-        eligible = eligible and b.mode == "None" and b.auth == "Anonymous"
-        start = ui.SimpleBoolModel(eligible and self.auto.as_bool)
         n = len(b.records) if b.needs_review else len(b.chosen)
         usage = rule_usage(b.rules, b.records if b.needs_review else b.chosen)
         def options():
             if b.unresolved:
                 checked(f"일치하지 않은 태그 {len(b.unresolved)}개도 기존 정보로 보관", keep)
-            if eligible:
-                checked("Kit 시작 시 이 설정으로 자동 수신", start)
-            elif not n:
+            if not n:
                 text("수신 태그가 없어 다음 연결 시 태그를 선택해야 합니다.", name="muted")
-            elif b.unresolved:
-                text("서버와 일치하지 않은 태그가 있어 자동 수신을 보류합니다.", name="muted")
-            else:
+            if b.mode != "None" or b.auth != "Anonymous":
                 text("계정과 인증서 경로는 저장하지 않습니다.", name="muted")
         def write():
             self.guard_draft()
             b.save(path, keep_missing=keep.as_bool)
-            self.loaded_hash = self.fingerprint(path)
-            self.remember(start.as_bool)
+            self.remember()
             self.info(f"{path.name} 저장 완료    태그 {len(b.records)}개 · {usage}")
+        show_options = b.unresolved or not n or b.mode != "None" or b.auth != "Anonymous"
         self.confirm("연결 설정 확인", f"{path.name}\n{b.endpoint}     태그 {n}개\n{usage}",
-                     write, "저장", build=options, height=260 if b.unresolved else 226)
+                     write, "저장", build=options if show_options else None,
+                     height=260 if b.unresolved else 204)
 
     async def connect(self):
+        self.guard_draft()
         b = self.b
         entered = self.value("endpoint")
         try:
@@ -528,8 +485,6 @@ class Panel:
             if b.records and b.mode == "None" and b.auth == "Anonymous":
                 async def use_address():
                     b.change_project_address(new_endpoint)
-                    self.loaded_hash = ""
-                    self.auto.set_value(False)
                     self.opening = True
                     self.set("endpoint", new_endpoint)
                     await self.connect()
@@ -564,11 +519,11 @@ class Panel:
         self.tab, self.page, self.scope = 1, 0, ROOT_NODE
         self.descend = False
         self.info("설비를 선택한 뒤 하위 태그를 조회하세요.")
-        if self.opening and b.project_path:
-            self.remember(self.auto.as_bool and bool(b.records) and not b.unresolved)
         if check:
             self.review_selection(check, self.opening, project_review=True)
         elif self.opening:
+            if b.project_path:
+                self.remember()
             self.info("수신 태그 미설정 · 설비를 선택하고 하위 태그를 조회하세요.")
         self.opening = False
 
@@ -582,6 +537,9 @@ class Panel:
             self.page = 0
             if auto:
                 self.start()
+                # A cancelled review should not replace the last working shortcut.
+                if project_review and self.b.project_path:
+                    self.remember()
             else:
                 self.info(f"{count}개를 수신 목록에 추가했습니다.")
         if count and not partial and auto:
@@ -630,12 +588,14 @@ class Panel:
             self.set("password")
             self.set("key_password")
             await self.b.disconnect()
-            if self.frozen:
-                self.info("연결 해제 · 마지막 수신값입니다. 편집 중인 매핑을 적용하거나 취소하세요.")
-            elif cancelled:
+            if cancelled:
                 self.info("연결을 취소했습니다.")
             else:
-                self.info("연결을 해제했습니다. 태그 목록과 매핑은 유지됩니다.")
+                # Preserve unsaved selections and drafts until the user resumes or discards them.
+                if not self.dirty():
+                    self.reset()
+                self.set_home(True)
+                self.info()
         except Exception as exc:
             self.info(str(exc) or type(exc).__name__, True)
         finally:
@@ -807,7 +767,7 @@ class Panel:
         return f"원본 태그 {len(rows)}   ·   매핑 {mapped}   ·   정상 출력 {live}"
 
     def welcome(self, busy):
-        recent = self.options.get("recent")
+        recent = self.recent
         with ui.VStack(spacing=10, style=STYLE):
             ui.Spacer(height=8)
             with ui.HStack():
@@ -816,21 +776,26 @@ class Panel:
                     ui.Label("OPC UA 연동", height=34, name="title")
                     with ui.HStack(height=86, spacing=12):
                         for title, desc, fn in (
-                            ("직접 연결 설정", "서버 주소 입력부터 태그 매핑까지", self.reset),
+                            ("직접 연결 설정", "서버 주소 입력부터 태그 매핑까지", self.new_setup),
                             ("기존 설정 불러오기", "저장한 연결 정보와 매핑으로 수신",
-                             lambda: self.pick("연결 설정 불러오기 (.json)", self.open_project)),
+                             lambda: self.pick("연결 설정 불러오기 (.json)", self.new_setup)),
                         ):
                             with ui.VStack(width=ui.Fraction(1), spacing=3):
                                 ui.Button(title, height=48, name="entry", enabled=not busy,
                                           clicked_fn=lambda cb=fn: self.invoke(cb))
                                 ui.Label(desc, name="muted", height=26, alignment=ui.Alignment.CENTER)
+                    if self.dirty():
+                        ui.Line(height=1)
+                        with row(44):
+                            text("저장하지 않은 설정    " + self.b.endpoint)
+                            self.action("이어서 편집", self.resume_setup, 110, not busy)
                     if recent:
                         ui.Line(height=1)
                         with row(52):
                             with ui.VStack(spacing=1):
-                                text("최근 설정    " + Path(recent).name, tooltip=recent)
+                                text("최근 설정    " + recent.name, tooltip=recent)
                                 text(self.recent_endpoint or "파일 위치를 확인하세요.", name="muted", tooltip=recent)
-                            self.action("연결", lambda: self.open_project(Path(recent)), 92,
+                            self.action("연결", lambda: self.new_setup(recent), 92,
                                         not busy and bool(self.recent_endpoint), "primary")
                     if self.notice:
                         ui.Label(self.notice, height=44, word_wrap=True, name="error" if self.error else "muted")
@@ -880,10 +845,6 @@ class Panel:
                                 not busy and (i == 0 or (i == 1 and rx.worker) or b.active or self.frozen),
                                 "current" if i == self.tab else "")
                 ui.Spacer()
-                if b.project_path and (self.auto.as_bool or self.can_auto()):
-                    auto_button = self.action("자동 수신 끄기" if self.auto.as_bool else "자동 수신 켜기",
-                                              self.change_auto, 123, not busy)
-                    auto_button.tooltip = "다음 Kit 실행 시 이 설정으로 자동 연결하고 수신합니다."
                 self.action("설정 저장" if self.small else "연결 설정 저장",
                             self.save_dialog, 93 if self.small else 136,
                             (b.connected or b.project_path or b.records) and not busy)
@@ -952,8 +913,6 @@ class Panel:
             if b.records:
                 ui.Line(height=1)
                 text(f"수신 목록 {len(b.records)}개    ·    매핑 규칙 {len(b.rules)}개", name="muted")
-                if self.auto.as_bool:
-                    text("Kit 시작 시 자동 수신", name="heading")
 
     def choice(self, key, values, width, enabled):
         def change(model, *_):

@@ -42,7 +42,6 @@ class Extension(omni.ext.IExt):
         add_menu_items(self.menu, "Window")
         ui.Workspace.set_show_window_fn(TITLE, self._visible)
         self.runner = asyncio.ensure_future(_refresh(self.panel))
-        self.panel.invoke(self.panel.boot)
 
     def _visible(self, visible):
         if visible:

@@ -121,7 +121,7 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 같은 Kit 앱의 그래픽 확장은 시작할 때 갱신 작업을 한 번 등록한다. Bridge에서 압력 하나를 매핑하면 다음 조회부터 그 값을 사용할 수 있다. 전체 태그를 다 매핑하거나 별도로 연동을 시작할 필요가 없다.
 
-연결할 때는 `hd_opcua_bridge.show_settings()`, 해제할 때는 `request_disconnect()`를 호출한다. 같은 배관의 실측값과 해석값을 함께 받을 때는 **태그 매핑**에서 데이터 출처를 지정한다.
+Kit를 시작하면 Bridge는 연결을 기다린다. 사용자가 **OPC UA 연결**을 누르면 `hd_opcua_bridge.show_settings()`로 시작 화면을 연다. 해제할 때는 `request_disconnect()`를 호출한다. 다시 연결할 때는 **최근 설정 → 연결**로 수신 목록과 매핑을 복원할 수 있다. 같은 배관의 실측값과 해석값을 함께 받을 때는 **태그 매핑**에서 데이터 출처를 지정한다.
 
 | 읽을 값 | 같은 Kit 앱에서 호출할 함수 |
 |---|---|
