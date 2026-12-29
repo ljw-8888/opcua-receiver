@@ -1,12 +1,12 @@
 [package]
 title = "Bridge Measurement Example"
 description = "Show measurements in the active viewport using the public OPC UA Data Bridge API."
-version = "0.1.0"
+version = "0.1.2"
 category = "Examples"
 readme = "docs/README.md"
 
 [dependencies]
-"hd.opcua.bridge" = {}
+"hd.opcua.bridge" = { version = "0.1.2" }
 "omni.kit.viewport.utility" = {}
 "omni.ui" = {}
 

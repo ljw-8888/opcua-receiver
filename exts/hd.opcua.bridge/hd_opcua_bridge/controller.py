@@ -36,6 +36,18 @@ def by_key(frame):
     return {(frame.snapshot.source, m.namespace_uri, m.identifier): m for m in frame.measurements}
 
 
+def parent_label(sample, words=""):
+    """The tag has a separate column. Keep the parent matching the active search."""
+    if not sample.paths:
+        return ""
+    tokens = search_words(words)
+    def label(path):
+        start = int(bool(path) and path[0].name == "Objects")
+        return " › ".join(n.name for n in path[start:-1]) or "Objects"
+    parents = [label(p) for p in sample.paths if p]
+    return max(parents, key=lambda p: sum(contains_word(p.casefold(), t) for t in tokens), default="")
+
+
 def search_rows(frame, words="", state="", scope=None):
     result, totals, hidden = [], Counter(), 0
     for key, m in by_key(frame).items():
@@ -99,6 +111,17 @@ class Bridge:
     def latest(self):
         frame = self.rx.frame
         return frame.measurements if not self.closed and frame else ()
+
+    def reception_state(self):
+        if self.closed or not self.active:
+            return "Stopped"
+        state = self.rx.state
+        if state != "Connected":
+            return state
+        frame = self.rx.frame
+        if not frame or not frame.snapshot or frame.snapshot.connection != "Connected":
+            return "Waiting"
+        return "Live"
 
     def frame(self):
         frame = self.rx.frame

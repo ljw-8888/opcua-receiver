@@ -10,7 +10,7 @@ from urllib.request import url2pathname
 
 import omni.ui as ui
 
-from .controller import Bridge, by_key, category, search_rows
+from .controller import Bridge, by_key, category, search_rows, parent_label
 from .core import mapping, tag_files, workbook, project
 from .core.display_format import korea_time, natural_key
 from .core.mapping_diff import output_changes, describe, summary
@@ -44,6 +44,16 @@ LABELS = {"Connected": "연결됨", "Disconnected": "연결 안 됨", "Connectin
 
 def label(value):
     return LABELS.get(value, value)
+
+
+def reception_banner(bridge):
+    state = bridge.reception_state()
+    count = len(bridge.rx.selected)
+    if state == "Live":
+        return f"연결됨   ·   수신 중 {count}개"
+    if state == "Stopped":
+        return f"{label(bridge.rx.state)}   ·   수신 대기"
+    return f"{label(state)}   ·   선택 {count}개"
 
 
 def number(value):
@@ -85,6 +95,7 @@ def local_path(filename, dirname):
 
 class Panel:
     def __init__(self, loop, settings):
+        self.loop = loop
         self.b = Bridge(loop)
         self.settings = settings
         self.options = {}
@@ -179,10 +190,16 @@ class Panel:
         self.hide_dialog()
         self.dialog = ui.Window(title, width=860 if build else 580, height=532 if build else 204,
                                 flags=getattr(ui, 'WINDOW_FLAGS_MODAL', 0), visible=True)
-        def finish(fn):
+        dialog = self.dialog
+        def dismiss(fn):
+            if self.closed or self.dialog is not dialog:
+                return
             self.hide_dialog()
             if fn:
                 self.invoke(fn)
+        def finish(fn):
+            # Kit forbids destroying the parent container inside a button callback.
+            self.loop.call_soon(dismiss, fn)
         with self.dialog.frame, ui.VStack(style=STYLE, spacing=8):
             ui.Label(message, height=72 if build else 98, word_wrap=True)
             if build:
@@ -373,7 +390,7 @@ class Panel:
         if self.tab == 2 and i != 2 and self.has_draft():
             raise ValueError("작성 중인 매핑을 적용하거나 입력을 취소하세요.")
         self.tab, self.page, self.extra, self.stats = i, 0, False, False
-        self.changed = True
+        self.info()
 
     def filter(self, name):
         self.filters[self.tab] = name
@@ -416,7 +433,7 @@ class Panel:
         current = self.frozen or rx.frame
         if current and current.error:
             self.footer.text = current.error
-        self.banner.text = f"{label(rx.state)}   ·   " + (f"수신 중 {len(rx.selected)}개" if b.active else "수신 대기")
+        self.banner.text = reception_banner(b)
         if self.tab and self.list_area:
             s = self.value("search" + str(self.tab))
             if self.query[self.tab] != s:
@@ -448,11 +465,14 @@ class Panel:
                                       height=22, visible=getattr(self, "no_korean", False))
             with row():
                 with ui.ZStack(width=1, height=1):
-                    self.glyph = ui.Label("압압압", style={"color": 0})
-                    self.fallback = ui.Label("???", style={"color": 0})
+                    # ZStack children otherwise share the same width even with a Korean font.
+                    with ui.HStack(width=0):
+                        self.glyph = ui.Label("압압압", style={"color": 0})
+                    with ui.HStack(width=0):
+                        self.fallback = ui.Label("???", style={"color": 0})
                 path = b.project_path.name if b.project_path else "새 프로젝트"
                 text(path + ("   ·   변경됨" if self.dirty() else ""), tooltip=b.project_path or path)
-                self.banner = text(f"{label(rx.state)}   ·   " + (f"수신 중 {len(rx.selected)}개" if b.active else "수신 대기"), 200)
+                self.banner = text(reception_banner(b), 200)
                 if busy:
                     button("작업 취소", lambda: self.task.cancel(), 104)
                 elif b.active:
@@ -616,10 +636,12 @@ class Panel:
             if key in trail:
                 return
             kids = catalog.groups.get(key, [])
-            mark = ("− " if key in self.expanded else "+ ") if kids or key not in catalog.children else ""
-            title = "   " * min(len(trail), 8) + mark + title
-            self.action(title, lambda: self.scan(key, False), ui.Fraction(1), not self.b.active or key in catalog.children,
-                        "current" if key == self.scope else "")
+            mark = ("- " if key in self.expanded else "+ ") if kids or key not in catalog.children else ""
+            with ui.HStack(height=28):
+                if trail:
+                    ui.Spacer(width=12 * min(len(trail), 7))
+                self.action(mark + title, lambda: self.scan(key, False), ui.Fraction(1),
+                            not self.b.active or key in catalog.children, "current" if key == self.scope else "")
             if key in self.expanded:
                 for child, name in kids:
                     branch(child, name, trail | {key})
@@ -646,7 +668,13 @@ class Panel:
             self.expanded.add(key)
         catalog = self.b.rx.catalog
         bad = len(catalog.failures)
-        self.info(f"현재 경로에서 태그 {len(catalog.scope(key, sub))}개 조회" +
+        count = len(catalog.scope(key, sub))
+        info = f"현재 경로에서 태그 {count}개 조회"
+        if not sub and catalog.groups.get(key):
+            info = f"이 경로의 태그 {count}개 · 하위 경로 {len(catalog.groups[key])}개"
+            if not self.b.active:
+                info += "    하위 설비의 태그까지 보려면 ‘하위 태그 조회’를 누르세요."
+        self.info(info +
                   (f" · 조회 실패 {bad}개" if bad else "") + (" · 조회 한도 도달" if catalog.truncated else ""),
                   bool(bad or catalog.truncated))
 
@@ -729,11 +757,16 @@ class Panel:
                     n = counts[s] if name else len(data)
                     self.action(f"{name or '전체'} {n}", lambda v=name: self.filter(v),
                                 ui.Fraction(1), True, "current" if self.filters[self.tab] == name else "")
-            if hidden:
-                self.action(f"필터로 숨긴 {hidden}개도 보기", self.unfilter, 230)
+            if self.query[self.tab] or hidden:
+                with row():
+                    text(f"검색 결과 {len(result)}개" if self.query[self.tab] else f"표시 {len(result)}개")
+                    if hidden:
+                        self.action(f"필터로 숨긴 {hidden}개도 보기", self.unfilter, 230)
+            def width(column):
+                return ui.Fraction(1.75 if column == "서버 경로" else 1)
             with row():
                 for title in self.headings():
-                    text(title, name="muted")
+                    text(title, width(title), name="muted")
             items = self.page_items(result)
             self.list_scroll = ui.ScrollingFrame()
             with self.list_scroll, ui.VStack(height=0, spacing=2):
@@ -743,8 +776,8 @@ class Panel:
                         first = (s.browse_name or s.display_name) if self.tab == 2 else (data[k].target or "—")
                         self.action(first, lambda key=k: self.select_row(key), ui.Fraction(1), True,
                                     "current" if self.focus == k else "")
-                        self.cells[k] = [text("", tooltip=s.path_text + "\n" + k[1] + "   " + k[2])
-                                         for _ in self.headings()[1:]]
+                        self.cells[k] = [text("", width(title), tooltip=s.path_text + "\n" + k[1] + "   " + k[2])
+                                         for title in self.headings()[1:]]
                 if not items:
                     text("해당하는 태그가 없습니다. 전체 목록에서 매핑 상태를 확인하세요.")
             if self.tab == 2 and self.focus and self.focus in data and self.draft is not None:
@@ -812,11 +845,11 @@ class Panel:
                 continue
             elif self.tab == 2:
                 rule = frame.rules.get(key)
-                values = (sample.path_text, category(m), m.target, m.quantity, m.unit, key[2],
+                values = (parent_label(sample, self.query[self.tab]), category(m), m.target, m.quantity, m.unit, key[2],
                           number(sample.value), sample.unit or (rule.input_unit if rule else ""))
             else:
                 values = (m.quantity, number(m.value), m.unit, label(m.status), stamp,
-                          sample.browse_name or sample.display_name, sample.path_text)
+                          sample.browse_name or sample.display_name, parent_label(sample, self.query[self.tab]))
                 t = frame.timings.get(key)
                 if t and self.draw_times.get(key, (None,))[0] is not t:
                     self.draw_times[key] = (t, t.from_send(now))
@@ -834,10 +867,10 @@ class Panel:
             elif timing:
                 def fmt(v):
                     return f"{v:.1f} ms" if v is not None else "—"
-                self.timing.text = (f"송신 → PC {fmt(timing.from_send(timing.accepted))}    "
-                                    f"PC → 변환 {fmt(timing.process_ms)}    송신 → 변환 {fmt(timing.from_send(timing.converted))}")
+                self.timing.text = (f"송신 > 수신 {fmt(timing.from_send(timing.accepted))}    "
+                                    f"수신 > 변환 {fmt(timing.process_ms)}    송신 > 변환 {fmt(timing.from_send(timing.converted))}")
                 if self.tab == 3:
-                    self.timing.text += "    송신 → 표 " + fmt(self.draw_times.get(key, (None, None))[1])
+                    self.timing.text += "    송신 > 표 갱신 " + fmt(self.draw_times.get(key, (None, None))[1])
             else:
                 self.timing.text = label(rows[key].status)
 
@@ -909,6 +942,7 @@ class Panel:
         self.guard_draft()
         self.end_edit()
         self.b.history(redo)
+        self.info("매핑 변경을 다시 적용했습니다." if redo else "마지막 매핑 변경을 취소했습니다.")
 
     def write_excel(self):
         self.guard_draft()
@@ -938,8 +972,8 @@ class Panel:
         current = {k: r for k, r in self.b.rules.items() if k in self.b.frame().snapshot.tags}
         diffs = output_changes(rules, current)
         def lines():
-            self.inspect_rows([f"{kind}     {describe(old)}   →   {describe(new)}" for kind, old, new in diffs])
-        self.confirm("매핑 비교", f"{path.name} → 현재 수신 목록의 매핑\n{summary(diffs)}", None, "닫기", build=lines)
+            self.inspect_rows([f"{kind}     {describe(old)}   >   {describe(new)}" for kind, old, new in diffs])
+        self.confirm("매핑 비교", f"{path.name} > 현재 수신 목록의 매핑\n{summary(diffs)}", None, "닫기", build=lines)
 
     async def import_excel(self, path):
         self.guard_draft()
@@ -992,11 +1026,10 @@ class Panel:
                     with row(26):
                         ui.CheckBox(model=choices[k], width=25)
                         path = tags[k].path_text
-                        parts = path.split("\n")[0].split(" › ")
-                        short = " › ".join(parts[-2:]) if path else tags[k].display_name
+                        short = path.split("\n")[0].removeprefix("Objects › ") if path else tags[k].display_name
                         text(f"{short}  {k[2]}", 260, tooltip=f"{path}\n{k[1]}   {k[2]}")
                         text(describe(prior.get(k)))
-                        text("→", 20)
+                        text(">", 20)
                         text(describe(rule))
         note = "다른 서버의 양식입니다. 경로와 원본 정보가 일치한 항목만 표시합니다.\n" if other else ""
         self.confirm("매핑 확인", note + f"{path.name}   ·   적용 가능 {len(entries)}개    미조회 {missing}개    원본 변경 {changed}개    미입력 {skipped}개",

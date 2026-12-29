@@ -8,6 +8,12 @@ def get_latest_measurements():
     return owner.latest() if owner is not None else ()
 
 
+def get_reception_state():
+    """Check subscription availability without walking the measurement rows."""
+    owner = _owner
+    return owner.b.reception_state() if owner is not None else "Stopped"
+
+
 def show_settings():
     if _owner is not None:
         _owner.show()

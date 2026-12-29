@@ -5,13 +5,15 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "exts/hd.opcua.bridge"))
 sys.path.append(str(ROOT / "bridge"))
 
 import hd_opcua_bridge as api
-from hd_opcua_bridge.controller import Bridge, category, search_rows
+from hd_opcua_bridge.controller import Bridge, category, parent_label, search_rows
+from hd_opcua_bridge.core.telemetry import Segment
 from hd_opcua_bridge.core.bridge_engine import memory_snapshot
 from hd_opcua_bridge.core.live_session import Frame
 from hd_opcua_bridge.core.mapping import make_rule
@@ -31,6 +33,19 @@ def mapped(snapshot, fn):
 
 
 class BridgeChecks(unittest.TestCase):
+    def test_show_the_parent_of_each_tag_and_keep_full_paths(self):
+        def route(*names):
+            return tuple(Segment("urn:test", "s=" + n, n, "", "", "") for n in names)
+        sample = next(iter(memory_snapshot(URL, "Connected", [tag(1)]).tags.values()))
+        a = route("Objects", "Plant", "A", "Tank", "X1")
+        b = route("Objects", "Plant", "B", "Tank", "X1")
+        dual = replace(sample, paths=(a, b))
+        self.assertEqual(parent_label(dual), "Plant › A › Tank")
+        self.assertEqual(parent_label(dual, "Plant B Tank X1"), "Plant › B › Tank")
+        self.assertEqual(dual.paths, (a, b))
+        self.assertEqual(parent_label(replace(sample, paths=(route("Objects", "X1"),))), "Objects")
+        self.assertEqual(parent_label(replace(sample, paths=())), "")
+
     def test_memory_matches_windows(self):
         tags = [tag(i) for i in range(500)]
         snapshot = memory_snapshot(URL, "Connected", tags)
@@ -67,6 +82,22 @@ class BridgeChecks(unittest.TestCase):
 
     def test_no_stale_provider(self):
         self.assertEqual(api.get_latest_measurements(), ())
+        self.assertEqual(api.get_reception_state(), "Stopped")
+
+    def test_reconnection_never_advertises_old_values_as_live(self):
+        rx = SimpleNamespace(state="Connected", selected=["X17"], frame=None)
+        b = Bridge.__new__(Bridge)
+        b.rx, b.closed = rx, False
+        self.assertEqual(b.reception_state(), "Waiting")
+        rx.frame = SimpleNamespace(snapshot=SimpleNamespace(connection="Connected"))
+        self.assertEqual(b.reception_state(), "Live")
+        rx.state = "Reconnecting"
+        self.assertEqual(b.reception_state(), "Reconnecting")
+        rx.frame.snapshot.connection = "Reconnecting"
+        rx.state = "Connected"
+        self.assertEqual(b.reception_state(), "Waiting")
+        rx.selected.clear()
+        self.assertEqual(b.reception_state(), "Stopped")
 
 
 class Projects(unittest.IsolatedAsyncioTestCase):
