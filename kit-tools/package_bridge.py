@@ -27,6 +27,8 @@ def package(name, out):
             if not p.is_file() or p.suffix not in (".py", ".md", ".toml"):
                 continue
             rel = p.relative_to(ext).as_posix()
+            if p.suffix == ".py":
+                compile(p.read_bytes(), str(p), "exec")
             if rel == "config/extension.toml":
                 z.writestr(prefix + rel, p.read_text(encoding="utf-8").replace("../hd.opcua.receiver/data/", "data/"))
             else:
@@ -52,7 +54,10 @@ def package(name, out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=ROOT / "dist/kit-bridge")
-    dest = parser.parse_args().out
+    parser.add_argument("--with-example", action="store_true", help="Also package the separate development viewport")
+    args = parser.parse_args()
+    dest = args.out
     dest.mkdir(exist_ok=True, parents=True)
-    for extension in ("hd.opcua.bridge", "hd.opcua.bridge.example"):
-        package(extension, dest)
+    package("hd.opcua.bridge", dest)
+    if args.with_example:
+        package("hd.opcua.bridge.example", dest)

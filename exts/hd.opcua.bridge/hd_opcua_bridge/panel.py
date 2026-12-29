@@ -11,10 +11,11 @@ from urllib.request import url2pathname
 import omni.ui as ui
 
 from .controller import Bridge, by_key, category, search_rows, parent_label
+from .integration import change_kind, import_summary, match_import
 from .core import mapping, tag_files, workbook, project
 from .core.display_format import korea_time, natural_key
 from .core.mapping_diff import output_changes, describe, summary
-from .core.receiver import SECURITY_MODES
+from .core.receiver import SECURITY_MODES, validate_endpoint
 from .core.tag_catalog import ROOT_NODE, address_key, matches, path_label
 
 TITLE = "OPC UA Data Bridge"
@@ -27,9 +28,9 @@ STYLE = {
     "Label::error": {"color": 0xff7fc5ff},
     "Button": {"border_radius": 3, "background_color": 0xff494642},
     "Button:hovered": {"background_color": 0xff605c58},
-    "Button::primary": {"background_color": 0xff65583b},
-    "Button::primary:hovered": {"background_color": 0xff806d42},
-    "Button::current": {"background_color": 0xff514129, "border_width": 1, "border_color": 0xffac9866},
+    "Button::primary": {"background_color": 0xff655e24},
+    "Button::primary:hovered": {"background_color": 0xff827332},
+    "Button::current": {"background_color": 0xff514834, "border_width": 1, "border_color": 0xffad9868},
     "Button:disabled": {"background_color": 0xff363431},
     "Button.Label": {"font_size": 16},
     "Button.Label:disabled": {"color": 0xff939393},
@@ -126,6 +127,7 @@ class Panel:
         self.draw_times = {}
         self.list_scroll = None
         self.scroll_restore = None
+        self.result_tool = None
 
     def latest(self):
         return self.b.latest()
@@ -186,9 +188,9 @@ class Panel:
         setattr(self, key, not getattr(self, key))
         self.changed = True
 
-    def confirm(self, title, message, accept, yes="확인", cancel=None, build=None):
+    def confirm(self, title, message, accept, yes="확인", cancel=None, build=None, *, height=None):
         self.hide_dialog()
-        self.dialog = ui.Window(title, width=860 if build else 580, height=532 if build else 204,
+        self.dialog = ui.Window(title, width=860 if build else 580, height=height or (532 if build else 204),
                                 flags=getattr(ui, 'WINDOW_FLAGS_MODAL', 0), visible=True)
         dialog = self.dialog
         def dismiss(fn):
@@ -200,14 +202,15 @@ class Panel:
         def finish(fn):
             # Kit forbids destroying the parent container inside a button callback.
             self.loop.call_soon(dismiss, fn)
-        with self.dialog.frame, ui.VStack(style=STYLE, spacing=8):
+        with self.dialog.frame, ui.VStack(style=STYLE, spacing=8, margin=10):
             ui.Label(message, height=72 if build else 98, word_wrap=True)
-            if build:
-                build()
+            bind_action = build() if build else None
             ui.Spacer()
             with row():
                 ui.Spacer()
-                button(yes, lambda: finish(accept), 166, True, "primary")
+                action = button(yes, lambda: finish(accept), 166, True, "primary")
+                if bind_action:
+                    bind_action(action)
                 if accept or cancel:
                     button("취소", lambda: finish(cancel), 82)
 
@@ -280,6 +283,8 @@ class Panel:
                     self.info("보안 및 인증 정보를 입력한 후 연결하세요.")
 
     def configure(self):
+        if self.result_tool:
+            self.result_tool.stop()
         self.focus = self.frozen = self.draft = None
         self.scope, self.descend, self.expanded = ROOT_NODE, False, {ROOT_NODE}
         self.page = self.tab = 0
@@ -323,6 +328,19 @@ class Panel:
 
     async def connect(self, auto=False):
         b = self.b
+        entered = self.value("endpoint")
+        if b.endpoint and b.endpoint != entered and (b.project_path or b.records or b.rules):
+            new_endpoint = validate_endpoint(entered)
+            if new_endpoint != b.endpoint:
+                def new_project():
+                    self.reset()
+                    self.set("endpoint", new_endpoint)
+                    self.info("새 서버에 연결하고 태그를 수신한 뒤 ‘매핑 관리’에서 이전 JSON을 가져오세요.")
+                self.confirm("서버 주소 변경", f"프로젝트    {b.endpoint}\n입력한 주소    {new_endpoint}\n"
+                             "새 프로젝트로 전환하면 저장하지 않은 변경 사항이 사라집니다.\n"
+                             "새 서버에서 수신한 뒤 기존 프로젝트나 매핑 JSON을 대조할 수 있습니다.",
+                             new_project, "새 프로젝트로 전환", height=224)
+                return
         options = {"mode": b.mode}
         if b.mode != "None":
             for key in ("certificate", "private_key", "server_certificate", "application_uri"):
@@ -358,6 +376,8 @@ class Panel:
             self.confirm("수신할 태그 목록 확인", message, apply, "목록에 추가")
 
     async def disconnect(self):
+        if self.result_tool:
+            self.result_tool.stop()
         await self.b.disconnect()
         self.tab = self.page = 0
         self.focus = self.frozen = self.draft = None
@@ -375,6 +395,8 @@ class Panel:
         self.info("변환 결과에서 값과 단위를 확인하세요." if self.b.rules else "태그를 선택하거나 매핑 Excel을 불러오세요.")
 
     def stop(self):
+        if self.result_tool:
+            self.result_tool.stop()
         if self.has_draft():
             self.tab = 2
             self.frozen = self.b.rx.frame or self.drawn
@@ -460,7 +482,7 @@ class Panel:
         busy = bool(self.task and not self.task.done())
         self.list_area = self.list_scroll = None
         self.cells.clear()
-        with ui.VStack(spacing=5, style=STYLE):
+        with ui.VStack(spacing=5, style=STYLE, margin=8):
             self.font_hint = ui.Label("Korean font unavailable. Enable Autoload for OPC UA Data Bridge and restart Kit.",
                                       height=22, visible=getattr(self, "no_korean", False))
             with row():
@@ -472,6 +494,8 @@ class Panel:
                         self.fallback = ui.Label("???", style={"color": 0})
                 path = b.project_path.name if b.project_path else "새 프로젝트"
                 text(path + ("   ·   변경됨" if self.dirty() else ""), tooltip=b.project_path or path)
+                if self.result_tool:
+                    self.result_tool.build_header()
                 self.banner = text(reception_banner(b), 200)
                 if busy:
                     button("작업 취소", lambda: self.task.cancel(), 104)
@@ -718,7 +742,9 @@ class Panel:
                     def pick(on):
                         self.b.choose(keys, on)
                     with row():
-                        text(f"현재 목록 {len(tags)}개")
+                        scope = "검색 결과" if self.query[1] else "현재 목록"
+                        suffix = " (모든 페이지)" if len(tags) > PAGE else ""
+                        text(f"{scope} {len(tags):,}개" + ("에 적용" if not self.b.active else "") + suffix)
                         self.action("전체 선택", lambda: pick(True), 90, keys and not self.b.active)
                         self.action("전체 선택 해제", lambda: pick(False), 121, keys and not self.b.active)
                     items = self.page_items(tags)
@@ -782,11 +808,16 @@ class Panel:
                     text("해당하는 태그가 없습니다. 전체 목록에서 매핑 상태를 확인하세요.")
             if self.tab == 2 and self.focus and self.focus in data and self.draft is not None:
                 self.edit_fields()
-            if self.focus and self.focus in data:
+            if self.tab == 3 and self.result_tool:
+                self.result_tool.build_result(data.get(self.focus) if self.focus in items else None)
+            if self.focus and (self.focus in items or (self.tab == 2 and self.focus in data)):
                 self.detail = text("")
                 self.timing = text("", name="muted")
             else:
-                text("첫 번째 열에서 태그를 선택하면 원본 정보가 표시됩니다.", name="muted")
+                if self.tab == 2:
+                    text("원본 태그를 선택하고 측정 대상과 항목을 입력하세요.", name="muted")
+                elif not self.result_tool:
+                    text("측정 대상을 선택하면 원본 태그와 수신 시각이 표시됩니다.", name="muted")
         self.refresh(frame)
 
     def unfilter(self):
@@ -859,7 +890,9 @@ class Panel:
         if self.tab in (2, 3) and self.detail and self.focus in rows:
             key = self.focus
             s = frame.snapshot.tags[key]
-            self.detail.text = f"{s.path_text or s.display_name}   ·   {key[2]}   ·   {number(s.value)} {s.unit}   ·   {s.quality}"
+            stamp = korea_time(rows[key].received_at)[11:23]
+            self.detail.text = (f"수신 {stamp or '—'} KST    {s.path_text or s.display_name}   ·   {key[2]}   ·   "
+                                f"{number(s.value)} {s.unit}   ·   {s.quality}")
             self.detail.tooltip = self.detail.text + "\n" + key[1] + "   " + korea_time(s.received_at)
             timing = frame.timings.get(key)
             if self.frozen:
@@ -980,60 +1013,104 @@ class Panel:
         f = self.b.frame()
         report = await asyncio.to_thread(workbook.inspect_template, path, f.snapshot, f.rules)
         self.review_import(path, report.entries, len(report.missing), len(report.changed), report.skipped,
-                           report.source != self.b.endpoint)
+                           report.source)
 
     def import_json(self, path):
         self.guard_draft()
-        endpoint, rules = mapping.read_rules(path)
-        if endpoint != self.b.endpoint:
-            raise ValueError("현재 서버와 매핑 JSON의 서버 주소가 다릅니다.")
-        tags = self.b.frame().snapshot.tags
-        eligible = {k: r for k, r in rules.items() if k in tags and r.matches(tags[k])}
-        missing = len(rules.keys() - tags.keys())
-        self.review_import(path, eligible, missing, len(rules) - len(eligible) - missing, 0, False)
+        try:
+            endpoint, rules = mapping.read_rules(path)
+        except ValueError as original_error:
+            try:
+                data = project.load_project(path)
+            except ValueError:
+                raise original_error
+            endpoint, rules = data.endpoint, data.rules
+        eligible, missing, changed = match_import(endpoint, rules, self.b.frame().snapshot)
+        self.review_import(path, eligible, missing, changed, 0, endpoint)
 
-    def review_import(self, path, entries, missing, changed, skipped, other):
+    def review_import(self, path, entries, missing, changed, skipped, source):
+        other = bool(source and source != self.b.endpoint)
+        note = (f"파일    {source}\n현재    {self.b.endpoint}\n" if other else "")
         if not entries:
-            raise ValueError(f"적용할 태그가 없습니다. 미조회 {missing}개, 원본 변경 {changed}개")
-        choices = {k: ui.SimpleBoolModel(True) for k in entries}
+            self.confirm("매핑 확인", note + f"적용할 태그가 없습니다. 미조회 {missing}개, 원본 변경 {changed}개, 미입력 {skipped}개",
+                         None, "닫기")
+            return
         prior = self.b.rules
         tags = self.b.frame().snapshot.tags
+        kinds = {k: change_kind(prior, k, r) for k, r in entries.items()}
+        choices = {k: ui.SimpleBoolModel(not other and kinds[k] != "동일") for k in entries}
+        selected = {k for k, model in choices.items() if model.as_bool}
+        totals = action = None
+        selecting = False
+
+        def update():
+            if not selecting and action is not None:
+                totals.text = import_summary(kinds, selected)
+                action.text = f"선택 {len(selected):,}개 적용"
+                action.enabled = bool(selected)
+
+        def toggle(key, on):
+            if on:
+                selected.add(key)
+            else:
+                selected.discard(key)
+            update()
+
+        def bind(widget):
+            nonlocal action
+            action = widget
+            update()
+
         def apply():
-            wanted = {k: r for k, r in entries.items() if choices[k].as_bool}
+            wanted = {k: r for k, r in entries.items() if k in selected}
             if not wanted:
                 raise ValueError("선택한 행이 없습니다.")
             if prior is not self.b.rules:
                 raise ValueError("매핑이 변경됐습니다. 파일을 다시 열어 주세요.")
             self.b.check_import(wanted)
             self.end_edit()
-            self.info(f"{len(wanted)}개 매핑 적용 · 선택하지 않은 행은 기존 설정을 유지합니다.")
+            self.info(f"{len(wanted)}개 선택 · 변경 {sum(kinds[k] != '동일' for k in wanted)}개 · 나머지는 기존 설정 유지")
+
         def rows():
+            nonlocal totals
             def select_all(on):
-                for model in choices.values():
-                    model.set_value(on)
+                nonlocal selecting
+                selecting = True
+                try:
+                    for model in choices.values():
+                        model.set_value(on)
+                finally:
+                    selecting = False
+                update()
             with row():
+                totals = text("")
                 button("전체 선택", lambda: select_all(True))
                 button("전체 선택 해제", lambda: select_all(False), 130)
-                ui.Spacer()
             with row():
                 ui.Spacer(width=25)
-                text("서버 경로 · NodeId", 260, "muted")
+                text("구분", 48, "muted")
+                text("서버 경로 · NodeId", 244, "muted")
                 text("현재 매핑", name="muted")
                 ui.Spacer(width=20)
                 text("적용 후", name="muted")
             with ui.ScrollingFrame(height=282), ui.VStack(height=0):
                 for k, rule in entries.items():
                     with row(26):
+                        choices[k].add_value_changed_fn(lambda model, key=k: toggle(key, model.as_bool))
                         ui.CheckBox(model=choices[k], width=25)
-                        path = tags[k].path_text
-                        short = path.split("\n")[0].removeprefix("Objects › ") if path else tags[k].display_name
-                        text(f"{short}  {k[2]}", 260, tooltip=f"{path}\n{k[1]}   {k[2]}")
-                        text(describe(prior.get(k)))
+                        text(kinds[k], 48, "muted" if kinds[k] == "동일" else "")
+                        route = tags[k].path_text
+                        short = route.split("\n")[0].removeprefix("Objects › ") if route else tags[k].display_name
+                        text(f"{short}  {k[2]}", 244, tooltip=f"{route}\n{k[1]}   {k[2]}")
+                        text("제외" if k in prior and prior[k].excluded else describe(prior.get(k)))
                         text(">", 20)
-                        text(describe(rule))
-        note = "다른 서버의 양식입니다. 경로와 원본 정보가 일치한 항목만 표시합니다.\n" if other else ""
-        self.confirm("매핑 확인", note + f"{path.name}   ·   적용 가능 {len(entries)}개    미조회 {missing}개    원본 변경 {changed}개    미입력 {skipped}개",
-                     apply, "매핑 적용", build=rows)
+                        text("제외" if rule.excluded else describe(rule))
+            return bind
+
+        hint = ("서버 주소가 다릅니다. 같은 설비인지 확인한 뒤 행을 직접 선택하세요." if other else
+                "신규·변경 행만 체크했습니다. 선택하지 않은 행은 기존 설정이 유지됩니다.")
+        message = f"{path.name}     미조회 {missing}개    원본 변경 {changed}개    미입력 {skipped}개"
+        self.confirm("매핑 확인", note + message + "\n" + hint, apply, "선택 적용", build=rows)
 
     async def shutdown(self):
         self.closed = True
@@ -1044,6 +1121,8 @@ class Panel:
 
     def dispose(self):
         self.closed = True
+        if self.result_tool:
+            self.result_tool.stop()
         if self.picker:
             self.picker.hide()
             self.picker = None

@@ -1,17 +1,16 @@
-# Bridge Measurement Example
+# Bridge Measurement Example · 개발용
 
-OPC UA Data Bridge가 갱신한 값을 같은 Kit 앱의 뷰포트에 표시한다. 두 ZIP을 같은 폴더에 풀고 Kit에 `exts`를 등록한다. **Window → Extensions**에서 **Bridge Measurement Example**을 켠다.
+그래픽 확장을 구현하기 전에 수신값을 뷰포트에서 확인할 때 사용한다. 운영 환경에는 `hd.opcua.bridge`만 배포한다.
 
-Bridge에서 프로젝트를 열고 수신을 시작한다. 측정 대상과 항목이 아래 표와 일치하면 해당 줄에 값과 단위가 표시된다. 연결 전에는 **수신 대기**로 표시된다.
+1. 개발 PC에 본체와 `hd.opcua.bridge.example-0.2.0.zip`을 같은 폴더에 푼다. Kit에서 그 아래 `exts`를 등록한다. **Window → Extensions**에서 **OPC UA Data Bridge**와 **Bridge Measurement Example**을 켠다. 이때는 뷰포트에 아무것도 표시되지 않는다.
+2. Bridge에서 수신과 매핑을 마친 뒤 **변환 결과**에서 원하는 행의 **측정 대상**을 누른다. 예를 들어 `Stream 1` 압력 행을 고르면 아래에 `Stream 1 / Pressure`가 보인다.
+3. **뷰포트 테스트**를 누르면 해당 항목의 값, 단위, 수신 시각(KST)이 뷰포트에 표시된다. 다른 행을 선택해 **테스트에 추가**하면 최대 다섯 항목을 함께 볼 수 있다. **표시 해제**로 한 줄을 뺀다.
+4. **테스트 종료** 또는 뷰포트의 **X**를 누르면 수신과 변환은 계속되고 표시만 사라진다. 수신 중지나 확장 해제 시에도 테스트가 끝난다. 테스트 항목은 프로젝트에 저장되지 않는다.
 
-| 측정 대상 | 측정 항목 |
-|---|---|
-| Stream 1 | Pressure |
-| Stream 1 | Temperature |
-| Stream 1 | Velocity |
-| Stream 2 | Pressure |
-| V-102 | Level Percent |
+## 실제 호출 코드 확인
 
-[예제 코드](../hd_opcua_bridge_example/__init__.py)의 `FIELDS`에 표시할 대상과 항목을 지정한다. `update()`가 1초마다 한 번 전체 목록을 읽고 `readings()`가 대상과 항목을 기준으로 표시할 값을 찾는다. 항목 순서가 바뀌어도 연결은 유지된다.
+**Kit 연동 예제 → 코드 복사**를 누르고 Kit의 Script Editor에서 실행한다. 별도 **Bridge Readings** 창에 1초마다 값이 갱신된다. 창을 닫으면 해당 작업이 종료된다. 표시 중인 항목을 고르면 테스트 목록 전체가, 다른 행을 고르면 해당 행만 코드에 들어간다.
 
-수신 상태는 0.1초마다 따로 확인한다. 연결이 끊기면 기존 숫자 대신 **재연결 중**이 표시되고, 수신이 재개되면 새 값이 표시된다. 예제를 끄면 배지만 사라진다. 수신을 멈추려면 Bridge에서 **수신 중지**를 누른다.
+표와 뷰포트의 값이 잠시 다르면 수신 시각부터 대조한다. 통신이 끊기면 기존 숫자가 사라지고 재연결 상태가 표시된다. 수신 중에 매핑을 해제하거나 명칭을 바꾸면 기존 칸에는 **매핑 없음**이 표시된다.
+
+[그래픽 확장의 기존 화면에 연결하는 방법](../../hd.opcua.bridge/docs/graphics.md) · [뷰포트 코드](../hd_opcua_bridge_example/__init__.py)

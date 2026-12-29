@@ -13,6 +13,7 @@ sys.path.append(str(ROOT / "bridge"))
 
 import hd_opcua_bridge as api
 from hd_opcua_bridge.controller import Bridge, category, parent_label, search_rows
+from hd_opcua_bridge.integration import change_kind, import_summary, match_import
 from hd_opcua_bridge.core.telemetry import Segment
 from hd_opcua_bridge.core.bridge_engine import memory_snapshot
 from hd_opcua_bridge.core.live_session import Frame
@@ -33,6 +34,56 @@ def mapped(snapshot, fn):
 
 
 class BridgeChecks(unittest.TestCase):
+    def test_recheck_other_endpoint(self):
+        before = memory_snapshot(URL, "Connected", [tag(i) for i in range(1, 6)])
+        rules = mapped(before, make_rule)
+        dest = "opc.tcp://internal.example:4840"
+        rows = [tag(1), tag(2, browse_paths="[]"), tag(3, data_type="Float"),
+                tag(4, namespace_uri="urn:different", browse_paths="[]"), tag(5, unit="kPa")]
+        now = memory_snapshot(dest, "Connected", [dict(r, source=dest) for r in rows])
+        entries, missing, changed = match_import(URL, rules, now)
+        self.assertEqual((len(entries), missing, changed), (1, 1, 3))
+        self.assertEqual(next(iter(entries)), (dest, tag(1)["namespace_uri"], tag(1)["identifier"]))
+        self.assertTrue(all(key[0] == URL for key in rules))
+
+    def test_selected_counts_ignore_unchecked_rows(self):
+        rules = mapped(memory_snapshot(URL, "Connected", [tag(1), tag(2), tag(3)]), make_rule)
+        a, b, c = rules
+        prior = {b: replace(rules[b], target="before"), c: rules[c]}
+        kinds = {k: change_kind(prior, k, r) for k, r in rules.items()}
+        self.assertEqual(list(kinds.values()), ["신규", "변경", "동일"])
+        self.assertIn("신규 1    변경 1    동일 0", import_summary(kinds, {a, b}))
+        self.assertIn("선택 0개", import_summary(kinds, set()))
+
+    def test_tutorial_uses_literal_field_names(self):
+        field = ("Stream 1'\\{2}", 'A"\nB')
+        from runpy import run_path
+        snippet = ROOT / "exts/hd.opcua.bridge.example/hd_opcua_bridge_example/snippet.py"
+        code = run_path(str(snippet))["kit_example"]((field,))
+        compile(code, "kit-tutorial", "exec")
+        self.assertIn(repr(field), code)
+
+    def test_guide_refresh_handles_missing_zero_and_duplicates(self):
+        from unittest.mock import patch
+        from runpy import run_path
+        guide = (ROOT / "exts/hd.opcua.bridge/docs/graphics.md").read_text(encoding="utf8")
+        sample = ROOT / "kit-tools/graphics_labels.py"
+        self.assertIn(sample.read_text(encoding="utf8").split("\n", 1)[1].strip(), guide)
+        calls, rows = [], []
+        def read():
+            calls.append(1)
+            return tuple(rows)
+        with patch.object(api, "get_latest_measurements", read):
+            scope = run_path(str(sample))
+        labels = {("Stream 1", "Pressure"): SimpleNamespace(text="old")}
+        label = next(iter(labels.values()))
+        pressure = SimpleNamespace(target="Stream 1", quantity="Pressure", value=0, unit="barG", status="Live")
+        for new_rows, expected in (([pressure], "0 barG"), ([pressure, pressure], "태그 중복"), ([], "매핑 없음")):
+            rows[:] = new_rows
+            scope["refresh"](labels)
+            self.assertEqual(label.text, expected)
+        self.assertEqual(len(calls), 3)
+
     def test_show_the_parent_of_each_tag_and_keep_full_paths(self):
         def route(*names):
             return tuple(Segment("urn:test", "s=" + n, n, "", "", "") for n in names)

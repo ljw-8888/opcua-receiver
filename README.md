@@ -7,7 +7,7 @@
 | 실시간으로 태그를 수신하고 매핑·변환 | [Windows Bridge](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/OPCUA-Data-Bridge.exe) · [사용 방법](bridge/README.md) |
 | 서버 연결 확인, 원본 Excel·USDA 저장 | [Windows 수신기](#windows-데스크톱-실행) · [Ubuntu 수신기](#ubuntu-데스크톱-실행) |
 | 수신기가 저장한 USDA로 매핑 검증 | [Windows Translator](translator/README.md) |
-| Omniverse에서 직접 수신하고 메모리로 측정값 전달 | [Kit Bridge 시험판](exts/hd.opcua.bridge/docs/README.md) · [뷰포트 예제](exts/hd.opcua.bridge.example/docs/README.md) |
+| Omniverse에서 직접 수신하고 메모리로 측정값 전달 | [Kit Bridge](exts/hd.opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/hd.opcua.bridge/docs/graphics.md) |
 | Omniverse에서 USDA를 읽어 그래픽 확장에 전달 | [Kit 수신기와 Translator](#omniverse-kit에서-시작하기) |
 
 ## Windows Bridge에서 수신과 매핑
@@ -116,7 +116,9 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 **Window → Extensions**에서 저장소의 `exts` 폴더를 검색 경로에 추가하고 **OPC UA Data Bridge**를 켠다. Windows 프로젝트가 있으면 **프로젝트 열기 → 연결 → 목록에 추가 → 수신 시작** 순으로 진행한다. **변환 결과**에서 측정 대상·항목·값·단위를 확인한다.
 
-같은 Kit 앱의 그래픽 확장은 `hd_opcua_bridge.get_latest_measurements()`로 전체 측정값을 한 번에 받는다. [설치와 매핑, 그래픽 연동 방법](exts/hd.opcua.bridge/docs/README.md) · [예제 코드](exts/hd.opcua.bridge.example/hd_opcua_bridge_example/__init__.py)
+같은 Kit 앱의 그래픽 확장은 `hd_opcua_bridge.get_latest_measurements()`로 전체 측정값을 한 번에 받는다. **변환 결과**의 측정 대상과 측정 항목을 화면에 연결한다. 예를 들어 `("Stream 1", "Pressure")`에 해당하는 행에서 `m.value`와 `m.unit`을 읽으면 해당 배관의 압력과 단위를 표시할 수 있다. [여러 항목을 기존 화면에 연결하는 코드](exts/hd.opcua.bridge/docs/graphics.md)
+
+그래픽 확장에는 [라벨 갱신 예제](kit-tools/graphics_labels.py)를 참고해 기존 화면의 라벨을 연결한다. 배포할 때는 `hd.opcua.bridge`만 사용한다. 개발 중에 값을 뷰포트에 띄워 확인할 때만 [Bridge Measurement Example](exts/hd.opcua.bridge.example/docs/README.md)을 별도로 켠다. **변환 결과**에서 행을 고르고 **뷰포트 테스트**를 눌러야 표시된다.
 
 Kit에서 수신을 시작한 뒤 Script Editor에서 [측정값 확인 스크립트](kit-tools/check_running_bridge.py)를 실행하면 5초간 태그 수와 상태별 개수가 표시된다. Bridge 창을 숨긴 상태에서도 확인할 수 있다.
 
