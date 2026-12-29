@@ -36,10 +36,10 @@ from hd_opcua_bridge import get_latest_measurements
 
 rows = get_latest_measurements()
 for m in rows:
-    print(m.target, m.quantity, m.value, m.unit, m.status)
+    print(m.origin, m.target, m.quantity, m.value, m.unit, m.status)
 ```
 
-반환값은 읽기 전용 객체를 담은 `tuple[Measurement, ...]`이다. 한 번 호출하면 메모리에서 최근 변환을 마친 전체 목록을 읽는다. 미매핑·제외된 행과 검색 필터로 숨긴 행도 포함된다. 수신 전이나 중지 후에는 `()`가 반환된다.
+반환값은 읽기 전용 객체를 담은 `tuple[Reading, ...]`이다. 한 번 호출하면 메모리에서 최근 변환을 마친 전체 목록을 읽는다. 미매핑·제외된 행과 검색 필터로 숨긴 행도 포함된다. 수신 전이나 중지 후에는 `()`가 반환된다.
 
 | m.target | m.quantity | m.value | m.unit | m.status |
 |---|---|---:|---|---|
@@ -50,18 +50,40 @@ for m in rows:
 
 예를 들어 시험 태그 `D07 › C31 › R042 › X17`을 `Stream 1`, `Pressure`로 매핑했다면 첫 번째 예시 행처럼 읽는다. 값은 `m.value`이고 단위는 `m.unit`이다. 원본 확인에는 `m.namespace_uri`, `m.identifier`, `m.quality`, `m.received_at`을 쓴다. `m.number_format`은 숫자 표시 형식이다.
 
+## 실측과 해석 구분
+
+| 호출 | 반환 범위 |
+|---|---|
+| `get_latest_measurements("HYCONIS")` | 실측으로 매핑한 행 |
+| `get_latest_measurements("HYSYS")` | 해석으로 매핑한 행 |
+| `get_latest_measurements("")` | 출처 미지정 행. 기존 단일 출처 프로젝트 포함 |
+| `get_latest_measurements()` | 전체. 각 행의 `m.origin`으로 출처를 구분 |
+
+출처는 매핑에 저장한 값이다. 위 세 문자열 외의 이름을 넘기면 `ValueError`가 발생한다. 화면의 검색 조건이나 출처 필터를 바꿔도 함수가 반환하는 범위는 달라지지 않는다.
+
+실측과 해석을 동시에 대조하려면 전체를 한 번 읽고 세 필드를 키로 쓴다. 한 센서를 여러 대상에 연결했을 때는 대상마다 행이 하나씩 나온다. 같은 NodeId를 가진 행을 합치면 다른 배관의 값이 사라진다.
+
+```python
+rows = get_latest_measurements()
+index = {(m.origin, m.target, m.quantity): m for m in rows if m.target and m.quantity}
+sensor = index.get(("HYCONIS", "Stream 1", "Pressure"))
+model = index.get(("HYSYS", "Stream 1", "Pressure"))
+```
+
+예를 들어 해석 압력만 있으면 `sensor`는 `None`이다. 행이 있어도 상태와 단위를 확인한다. 실측이 빠진 자리에 해석값을 대신 표시하지 않는다.
+
 ## 매핑 후 자동 반영
 
-아래 코드는 연결하기 전부터 실행해 둔다. 수신 중이면 1초에 한 번 전체 목록을 읽고 **(측정 대상, 측정 항목)** 쌍으로 찾을 수 있게 정리한다. 500개를 사용해도 한 번만 읽는다. 이름은 공백과 대소문자까지 일치해야 한다. `Mass Flow`와 `MassFlow`는 서로 다른 항목이다.
+아래 코드는 연결하기 전부터 실행해 둔다. 수신 중이면 1초에 한 번 선택한 출처의 목록을 읽고 **(측정 대상, 측정 항목)** 쌍으로 찾을 수 있게 정리한다. 500개를 사용해도 한 번만 읽는다. 이름은 공백과 대소문자까지 일치해야 한다. `Mass Flow`와 `MassFlow`는 서로 다른 항목이다.
 
 ```python
 import asyncio
 import hd_opcua_bridge as bridge
 
 
-def read_values():
+def read_values(origin=""):
     values = {}
-    for m in bridge.get_latest_measurements():
+    for m in bridge.get_latest_measurements(origin):
         if not m.target or not m.quantity:
             continue
         key = (m.target, m.quantity)
@@ -75,19 +97,21 @@ def read_values():
     return values
 
 
-async def follow_bridge(on_update):
+async def follow_bridge(on_update, get_origin):
     loop = asyncio.get_running_loop()
     next_read = 0
     previous = None
     while True:
         state = (bridge.get_connection_state(), bridge.get_reception_state())
+        origin = get_origin()
+        current = (*state, origin)
         if state == ("Connected", "Live"):
-            if state != previous or loop.time() >= next_read:
-                on_update(*state, read_values())
+            if current != previous or loop.time() >= next_read:
+                on_update(*state, read_values(origin))
                 next_read = loop.time() + 1.0
-        elif state != previous:
+        elif current != previous:
             on_update(*state, {})
-        previous = state
+        previous = current
         await asyncio.sleep(0.1)
 ```
 
@@ -112,12 +136,17 @@ def on_readings(self, connection, reception, values):
 def on_startup(self, ext_id):
     self.readings = {}
     self.pressure = None
-    self._readings_task = asyncio.ensure_future(follow_bridge(self.on_readings))
+    self.origin = "HYCONIS"
+    self._readings_task = asyncio.ensure_future(
+        follow_bridge(self.on_readings, lambda: self.origin)
+    )
 
 def on_shutdown(self):
     self._readings_task.cancel()
     self._readings_task = None
 ```
+
+해석값을 볼 때는 `self.origin = "HYSYS"`, 실측으로 돌아갈 때는 `self.origin = "HYCONIS"`로 바꾼다. 출처를 지정하지 않은 프로젝트에서는 처음부터 `self.origin = ""`로 둔다. 출처가 바뀌면 다음 상태 확인 때 목록을 교체한다. 재접속이나 매핑 재적용은 필요 없다.
 
 예제의 1초는 측정값 조회 간격이고 0.1초는 상태 확인 간격이다. Bridge는 서버에서 데이터가 들어오거나 매핑이 바뀔 때 메모리의 결과를 갱신한다. 그래픽 확장은 OPC UA에 다시 접속하거나 USDA를 읽을 필요가 없다.
 
@@ -141,7 +170,7 @@ def on_shutdown(self):
 
 ## 연동 확인
 
-1. Bridge 창을 열고 수신을 시작한다. 아직 매핑이 없으면 `read_values()`에 압력이 없어야 한다.
-2. 압력 하나를 매핑한다. 다음 조회에서 `("Stream 1", "Pressure")`의 값과 단위를 **변환 결과**와 대조한다.
+1. Bridge 창을 열고 수신을 시작한다. 아직 매핑이 없으면 `read_values(self.origin)`에 압력이 없어야 한다.
+2. 선택한 출처에 압력 하나를 매핑한다. 다음 조회에서 `("Stream 1", "Pressure")`의 값과 단위를 **변환 결과**와 대조한다.
 3. 매핑을 변경하거나 해제하고 이전 키가 사라지는지 확인한다. 설정 창을 닫아도 수신은 계속돼야 한다.
 4. 외부에서 해제를 요청한다. 측정값이 비고 연결이 종료되는지 확인한다. 기존 설정으로 다시 연결하면 갱신 작업을 재등록하지 않아도 값이 들어와야 한다.

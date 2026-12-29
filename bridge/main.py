@@ -644,11 +644,8 @@ class Bridge(rx.TagPanel):
 
     def get_latest_measurements(self, origin=None):
         """Latest in-memory outputs. An absent origin never falls back to another."""
-        if origin is not None and origin not in ("", *mapping.ORIGINS):
-            raise ValueError("데이터 출처를 확인하세요.")
         frame = self.receiver.frame
-        rows = frame.outputs if frame else ()
-        return rows if origin is None else tuple(m for m in rows if getattr(m, "origin", "") == origin)
+        return mapping.select_origin(frame.outputs if frame else (), origin)
 
     def save_diagnostics(self, path):
         frame = self.receiver.frame

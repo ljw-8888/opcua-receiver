@@ -20,7 +20,7 @@ Windows에서 OPC UA 태그를 구독하고 수신한 값을 메모리에서 변
 
 ## 실측값과 해석값을 함께 받을 때
 
-같은 배관의 압력이라도 실측과 해석을 구분해 매핑할 수 있습니다. Windows 시험판에서 **태그 매핑**의 원본 태그를 선택하고 **데이터 출처**를 지정합니다. 매핑 Excel에서는 H열입니다. 출처는 태그 정의서나 서버 담당자에게 확인한 뒤 지정하세요.
+같은 배관의 압력이라도 실측과 해석을 구분해 매핑할 수 있습니다. **태그 매핑**의 원본 태그를 선택하고 **데이터 출처**를 지정합니다. 매핑 Excel에서는 H열입니다. 출처는 태그 정의서나 서버 담당자에게 확인한 뒤 지정하세요.
 
 | 원본 태그 예 | 측정 대상 | 측정 항목 | 데이터 출처 |
 |---|---|---|---|
@@ -36,11 +36,11 @@ Windows에서 OPC UA 태그를 구독하고 수신한 값을 메모리에서 변
 
 원본 단위가 `fract.`이고 출력 단위가 `%`이면 100을 곱합니다. `bar_g`와 `barG`, `kg/h`와 `kg/hr`, `C`와 `degC`는 표기만 바꿉니다.
 
-이 기능은 Windows 시험판에서 사용합니다. 기존 매핑 JSON과 Excel도 불러올 수 있습니다. 출처나 복수 대상을 저장한 매핑과 새 Excel 양식은 이 시험판에서 다시 여세요. Kit Bridge와 독립 Translator는 확장된 양식을 지원하지 않습니다.
+Windows Bridge와 [Kit Bridge](../exts/hd.opcua.bridge/docs/README.md) v0.6.0은 프로젝트와 매핑 JSON, 매핑 Excel을 함께 씁니다. 기존 양식의 출처는 빈칸으로 유지합니다. 독립 Translator는 출처와 복수 대상이 포함된 Bridge 전용 양식을 지원하지 않습니다.
 
 ### Windows 실행 파일
 
-기존 배포본은 [OPCUA-Data-Bridge.exe](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/OPCUA-Data-Bridge.exe)를 내려받아 실행합니다. 실측·해석 비교에는 이 브랜치에서 빌드한 실행 파일을 사용합니다. 기존 프로젝트가 있다면 **프로젝트 열기**로 `.project.json` 또는 프로젝트로 저장한 `.json`을 선택합니다. **연결**을 누르면 저장한 목록과 서버를 대조합니다. 일치하는 태그를 확인하고 **목록에 추가 → 수신 시작**을 누릅니다.
+[OPCUA-Data-Bridge.exe](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe)를 내려받아 실행합니다. 기존 프로젝트가 있다면 **프로젝트 열기**로 `.project.json` 또는 프로젝트로 저장한 `.json`을 선택합니다. **연결**을 누르면 저장한 목록과 서버를 대조합니다. 일치하는 태그를 확인하고 **목록에 추가 → 수신 시작**을 누릅니다.
 
 측정 대상이 `Stream 1`, 항목이 `Pressure`인 행을 찾으려면 **변환 결과**에서 `Stream 1 Pressure`를 검색합니다. 행을 클릭하면 수신값과 원본 단위, 변환에 사용한 태그 주소가 아래에 표시됩니다.
 
@@ -90,7 +90,7 @@ Windows에서 OPC UA 태그를 구독하고 수신한 값을 메모리에서 변
 
 - [live_session.py](live_session.py)에서 통신과 변환을 전용 스레드로 처리합니다. 서버가 보낸 변경 알림과 매핑 변경을 반영한 뒤 전체 결과를 한 번에 교체합니다. 변경이 없는 태그는 직전 값을 유지합니다. 화면 갱신을 기다리지 않고 새 측정값을 읽을 수 있습니다.
 - [bridge_engine.py](bridge_engine.py)는 수신기가 원본을 저장할 때와 같은 단위·별칭 처리를 거쳐 메모리에서 `Snapshot`을 구성합니다. 경로와 별개로 서버 주소, Namespace URI, 식별자를 조합해 태그를 구분합니다.
-- [main.py](main.py)의 `LiveEditor`는 독립 Translator의 매핑 편집, 검증 코드를 사용합니다. 같은 프로세스에서 `bridge.get_latest_measurements()`를 호출하면 최근 한 회분의 `tuple[Measurement, ...]`을 받습니다. 예를 들어 화면을 1초마다 그린다면 그때 한 번 호출하면 됩니다. 값이 없으면 `m.status`를 확인합니다. 수신을 중지하면 빈 튜플을 반환합니다. 다른 프로세스에서 실행 중인 Kit가 Windows 앱의 메모리를 직접 읽을 수는 없습니다.
+- [main.py](main.py)의 `LiveEditor`는 독립 Translator의 매핑 편집, 검증 코드를 사용합니다. 같은 프로세스에서 `Bridge` 인스턴스의 `get_latest_measurements()`를 호출하면 최근 한 회분의 `tuple[Reading, ...]`을 받습니다. 예를 들어 화면을 1초마다 그린다면 그때 한 번 호출하면 됩니다. 값이 없으면 `m.status`를 확인합니다. 수신을 중지하면 빈 튜플을 반환합니다. 다른 프로세스에서 실행 중인 Kit가 Windows 앱의 메모리를 직접 읽을 수는 없습니다.
 - [project.py](project.py)는 수신기와 Translator가 사용하는 두 JSON 형식을 프로젝트 파일에 담습니다. 서버에 다시 연결하면 저장 당시의 주소와 경로를 확인합니다.
 
 ## 실행과 빌드
@@ -104,7 +104,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m PyInstaller --workpath dist/bridge-build --distpath dist/bridge-app bridge/bridge.spec
 ```
 
-[배포본에 포함된 asyncua 소스](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/asyncua-2.1.0.tar.gz)로 빌드하려면 압축을 풀고 위 PyInstaller 명령 전에 `.\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps C:\src\asyncua-2.1.0`을 실행합니다. 경로는 소스를 풀어 둔 폴더에 맞춥니다.
+[배포본에 포함된 asyncua 소스](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/asyncua-2.1.0.tar.gz)로 빌드하려면 압축을 풀고 위 PyInstaller 명령 전에 `.\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps C:\src\asyncua-2.1.0`을 실행합니다. 경로는 소스를 풀어 둔 폴더에 맞춥니다.
 
 ## 결과 대조
 

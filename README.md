@@ -4,15 +4,15 @@
 
 | 용도 | 실행 파일과 안내 |
 |---|---|
-| 실시간으로 태그를 수신하고 매핑·변환 | [Windows Bridge](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/OPCUA-Data-Bridge.exe) · [사용 방법](bridge/README.md) |
+| 실시간으로 태그를 수신하고 매핑·변환 | [Windows Bridge](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe) · [사용 방법](bridge/README.md) |
 | 서버 연결 확인, 원본 Excel·USDA 저장 | [Windows 수신기](#windows-데스크톱-실행) · [Ubuntu 수신기](#ubuntu-데스크톱-실행) |
 | 수신기가 저장한 USDA로 매핑 검증 | [Windows Translator](translator/README.md) |
-| Omniverse에서 직접 수신하고 메모리로 측정값 전달 | [Kit Bridge](exts/hd.opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/hd.opcua.bridge/docs/graphics.md) |
+| Omniverse에서 직접 수신하고 메모리로 측정값 전달 | [Kit Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/hd.opcua.bridge-0.6.0.zip) · [설치와 사용](exts/hd.opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/hd.opcua.bridge/docs/graphics.md) |
 | Omniverse에서 USDA를 읽어 그래픽 확장에 전달 | [Kit 수신기와 Translator](#omniverse-kit에서-시작하기) |
 
 ## Windows Bridge에서 수신과 매핑
 
-1. [OPCUA-Data-Bridge.exe](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.5.0/OPCUA-Data-Bridge.exe)를 실행한다. **서버 연결**에서 `opc.tcp://서버주소:포트` 형식으로 주소를 입력하고 **연결**을 누른다.
+1. [OPCUA-Data-Bridge.exe](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe)를 실행한다. **서버 연결**에서 `opc.tcp://서버주소:포트` 형식으로 주소를 입력하고 **연결**을 누른다.
 2. **수신 태그**에서 설비를 선택하고 **하위 태그 조회**를 누른다. 필요한 태그를 체크하고 **수신 시작**을 누르면 수신값과 품질이 표시된다.
 3. **태그 매핑 → 매핑 Excel 만들기**로 양식을 받는다. 원본 단위, 측정 대상, 측정 항목을 채운 뒤 **매핑 Excel 불러오기 → 매핑 적용**을 누른다.
 4. **변환 결과**에서 측정값을 선택해 하단의 원본 태그와 대조한다. **프로젝트 저장**으로 설정을 보관하면 다음에는 **프로젝트 열기 → 연결 → 목록에 추가 → 수신 시작** 순으로 진행할 수 있다.
@@ -114,16 +114,24 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 ### OPC UA Data Bridge로 직접 수신
 
-**Window → Extensions**에서 저장소의 `exts` 폴더를 검색 경로에 추가하고 **OPC UA Data Bridge**를 켠다. **Window → OPC UA Data Bridge**에서 설정 창을 연다.
+**Window → Extensions**에서 압축을 푼 폴더 안의 `exts`를 검색 경로에 추가하고 **OPC UA Data Bridge**를 켠다. **Window → OPC UA Data Bridge**에서 설정 창을 연다.
 
 - **직접 연결 설정**에서 서버에 연결하고 **수신 태그 → 태그 매핑 → 변환 결과** 순으로 확인한다. **연결 설정 저장**을 누르면 서버 주소와 수신 목록, 매핑이 프로젝트 JSON에 저장된다.
 - **기존 설정 불러오기**에서 Windows Bridge 또는 Kit의 프로젝트 JSON을 선택한다. 인증이 필요하면 정보를 입력한다. 태그가 모두 일치하면 수신이 시작되고, 매핑된 태그가 있으면 **변환 결과**가 열린다. [Kit Bridge 사용 방법](exts/hd.opcua.bridge/docs/README.md)
 
 같은 Kit 앱의 그래픽 확장은 시작할 때 갱신 작업을 한 번 등록한다. Bridge에서 압력 하나를 매핑하면 다음 조회부터 그 값을 사용할 수 있다. 전체 태그를 다 매핑하거나 별도로 연동을 시작할 필요가 없다.
 
-연결할 때는 `hd_opcua_bridge.show_settings()`, 해제할 때는 `request_disconnect()`를 호출한다. 수신 중에는 `get_latest_measurements()`로 전체 목록을 한 번 읽고 `("Stream 1", "Pressure")`처럼 측정 대상과 항목으로 찾는다. [연결·해제와 측정값 자동 반영 예제](exts/hd.opcua.bridge/docs/graphics.md)
+연결할 때는 `hd_opcua_bridge.show_settings()`, 해제할 때는 `request_disconnect()`를 호출한다. 같은 배관의 실측값과 해석값을 함께 받을 때는 **태그 매핑**에서 데이터 출처를 지정한다.
 
-Kit에서 수신을 시작한 뒤 Script Editor에서 [측정값 확인 스크립트](kit-tools/check_running_bridge.py)를 실행하면 5초간 태그 수와 상태별 개수가 표시된다. Bridge 창을 숨긴 상태에서도 확인할 수 있다.
+| 읽을 값 | 같은 Kit 앱에서 호출할 함수 |
+|---|---|
+| HYCONIS 실측 | `hd_opcua_bridge.get_latest_measurements("HYCONIS")` |
+| HYSYS 해석 | `hd_opcua_bridge.get_latest_measurements("HYSYS")` |
+| 전체 측정값 | `hd_opcua_bridge.get_latest_measurements()` |
+
+출처를 골랐다면 `("Stream 1", "Pressure")`처럼 대상과 항목으로 찾는다. 전체 목록에서는 `(m.origin, m.target, m.quantity)`로 구분한다. [연결·해제와 측정값 자동 반영 예제](exts/hd.opcua.bridge/docs/graphics.md)
+
+Kit에서 수신을 시작한 뒤 Script Editor에서 [측정값 확인 스크립트](kit-tools/check_running_bridge.py)를 실행하면 5초간 측정값 수와 상태별 개수가 표시된다. Bridge 창을 숨긴 상태에서도 확인할 수 있다.
 
 ### 수신기와 Translator로 USDA 파일 연동
 
@@ -199,6 +207,6 @@ Translator의 뷰포트 오버레이도 같은 함수를 호출한다. 확장 �
 
 ## 라이선스
 
-Windows Bridge에 포함한 통신 라이브러리의 [사용 고지](licenses/bridge-asyncua-NOTICE.txt)와 [소스 및 라이선스](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.5.0)는 배포본과 함께 제공한다.
+Windows Bridge에 포함한 통신 라이브러리의 [사용 고지](licenses/bridge-asyncua-NOTICE.txt)와 [소스 및 라이선스](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.0)는 배포본과 함께 제공한다.
 
 수신기에 포함한 `asyncua 2.1.0`의 라이선스는 LGPL v3 이상이다. [사용 고지](licenses/asyncua-NOTICE.txt) · [LGPL v3](licenses/LGPL-3.0.txt) · [GPL v3](licenses/GPL-3.0.txt) · [글꼴 라이선스](exts/hd.opcua.receiver/data/FONT-LICENSE.txt)

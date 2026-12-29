@@ -1,7 +1,7 @@
 """Check source identity and summarize selected mapping changes."""
 from collections import Counter
 
-from .core import mapping
+from .core import source_rules as mapping
 
 
 def match_import(source, rules, snapshot):
@@ -16,7 +16,7 @@ def match_import(source, rules, snapshot):
         if sample is None:
             missing += 1
         elif (cross_server and (not sample.paths or not sample.data_type or
-                                rule.signature != mapping.signature(sample))) or not rule.matches(sample):
+                                rule.signature != mapping.base.signature(sample))) or not rule.matches(sample):
             changed += 1
         else:
             entries[key] = rule

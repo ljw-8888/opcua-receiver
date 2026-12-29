@@ -15,8 +15,7 @@ async def wait_for(fn, seconds=25):
 async def verify(args, out):
     import hd_opcua_bridge as api
     from hd_opcua_bridge.controller import Bridge, by_key, search_rows
-    from hd_opcua_bridge.core import workbook, project, mapping
-    from hd_opcua_bridge.core.measurements import translate
+    from hd_opcua_bridge.core import workbook, project, source_rules as mapping
     from hd_opcua_bridge.core.tag_catalog import ROOT_NODE
     import openpyxl
     loop = asyncio.get_running_loop()
@@ -35,7 +34,12 @@ async def verify(args, out):
         state.start()
         def live(n):
             rows = api.get_latest_measurements()
-            return len(rows) == n and all(m.status == "Live" and m.quality == "Good" for m in rows)
+            if not rows or len(state.frame().measurements) != n:
+                return False
+            expected = sum(1 + len(getattr(state.rules.get(k), "extra_targets", ())) for k in state.frame().snapshot.tags)
+            return len(rows) == expected and all(
+                m.status in ("Live", "Excluded") and m.quality == "Good" for m in rows
+            )
         await wait_for(lambda: live(count))
         print("Subscription", state.rx.subscription_info.summary())
         seen = 0
@@ -43,22 +47,28 @@ async def verify(args, out):
             prev = state.frame()
             await wait_for(lambda: state.rx.frame is not prev)
             frame = state.frame()
-            assert frame.measurements == translate(frame.snapshot, "Live", state.rules)
+            assert frame.measurements == mapping.translate(frame.snapshot, "Live", state.rules)
+            assert frame.outputs == mapping.expand(frame.measurements, state.rules, state.endpoint)
+            for origin in ("", *mapping.ORIGINS):
+                assert api.get_latest_measurements(origin) == tuple(m for m in frame.outputs if m.origin == origin)
             for key, m in by_key(frame).items():
                 s, rule = frame.snapshot.tags[key], frame.rules[key]
+                if rule.excluded:
+                    assert m.status == "Excluded" and m.value is None
+                    continue
                 assert (m.target, m.quantity, m.unit) == (rule.target, rule.quantity, rule.unit)
                 source = rule.input_unit or s.unit
-                assert m.value == (s.value * 100 if source == "fraction" and rule.unit == "%" else s.value)
+                assert m.value == (s.value * 100 if source in ("fract.", "fraction") and rule.unit == "%" else s.value)
                 seen += 1
         print("Checked", seen, "readings")
         state.export_rules(out / "rules.json")
         assert mapping.read_rules(out / "rules.json")[1] == state.rules
-        workbook.export_results(out / "results.xlsx", frame.snapshot, state.rules, by_key(frame))
+        workbook.export_results(out / "results.xlsx", frame.snapshot, state.rules, by_key(frame), backend=mapping)
         book = openpyxl.load_workbook(out / "results.xlsx", read_only=True)
-        assert book.active.max_row == count + 1
+        assert book.active.max_row == len(frame.outputs) + 1
         book.close()
-        workbook.template(out / "template.xlsx", frame.snapshot, state.rules)
-        entries = workbook.inspect_template(out / "template.xlsx", frame.snapshot, state.rules).entries
+        workbook.template(out / "template.xlsx", frame.snapshot, state.rules, backend=mapping)
+        entries = workbook.inspect_template(out / "template.xlsx", frame.snapshot, state.rules, backend=mapping).entries
         assert len(entries) == count
         state.apply({})
         await wait_for(lambda: len(api.get_latest_measurements()) == count and all(m.status == "Unmapped" for m in api.get_latest_measurements()))
@@ -75,7 +85,7 @@ async def verify(args, out):
             # Close only this test client's network connection.
             client = state.rx.worker.client
             state.rx.loop.call_soon_threadsafe(client.disconnect_socket)
-            await wait_for(lambda: state.rx.state == 'Reconnecting' and len(state.latest()) == count)
+            await wait_for(lambda: state.rx.state == 'Reconnecting' and len(state.latest()) == len(frame.outputs))
             assert all(m.value is None for m in state.latest())
             await wait_for(lambda: state.rx.connections > 1 and live(count))
             state.rx.pull()

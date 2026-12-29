@@ -45,8 +45,10 @@ Bridge에서는 **변환 결과**에서 측정값을 확인한다. 설비별 화
 먼저 [그래픽 확장 연동 예제](exts/hd.opcua.bridge/docs/graphics.md)를 읽는다. 기존 Kit 앱과 같은 프로세스에서 `hd.opcua.bridge`를 의존성에 추가하고 `import hd_opcua_bridge as bridge`를 사용한다. Kit Bridge를 쓸 때는 아래 USDA 경로와 혼용하지 않는다.
 
 - **연결** 요청은 `bridge.show_settings()`로 처리한다. 설정 창이 열리면 직접 연결하거나 기존 프로젝트를 불러온다. 창이 열린 것만으로는 서버에 연결됐다고 판단할 수 없다.
-- **자동 반영**이 기본이다. 그래픽 확장 시작 시 예제의 `follow_bridge(on_update)` 작업을 한 번 등록하고 종료할 때 취소한다. 매핑 완료 버튼이나 별도 그래픽 연동 동작을 기다리지 않는다. 수신 중 태그 하나를 매핑하면 다음 조회에 그 값부터 반영한다. 프로젝트 복원, 매핑 변경과 해제, 재연결도 같은 작업에서 처리한다.
-- **조회**는 `get_connection_state()`가 `Connected`이고 `get_reception_state()`가 `Live`일 때 갱신 한 번에 `get_latest_measurements()` 한 번이다. 예제는 1초마다 전체 목록을 읽고 `(m.target, m.quantity)`로 찾는다. 행 순서나 NodeId를 다시 파싱하지 않는다. 예를 들어 `("Stream 1", "Pressure")`가 맞으면 `m.value`, `m.unit`을 사용한다.
+- **자동 반영**이 기본이다. 그래픽 확장 시작 시 예제의 `follow_bridge(on_update, get_origin)` 작업을 한 번 등록하고 종료할 때 취소한다. 매핑 완료 버튼이나 별도 그래픽 연동 동작을 기다리지 않는다. 수신 중 태그 하나를 매핑하면 다음 조회에 그 값부터 반영한다. 프로젝트 복원, 매핑 변경과 해제, 재연결도 같은 작업에서 처리한다.
+- **조회**는 `get_connection_state()`가 `Connected`이고 `get_reception_state()`가 `Live`일 때 갱신 한 번에 `get_latest_measurements()` 한 번이다. 예제는 기본 1초마다 한 출처의 목록을 읽고 `(m.target, m.quantity)`로 찾는다. 행 순서나 NodeId를 다시 파싱하지 않는다. 예를 들어 `("Stream 1", "Pressure")`가 맞으면 `m.value`, `m.unit`을 사용한다.
+- **실측과 해석**을 구분할 때는 `bridge.get_latest_measurements("HYCONIS")`와 `bridge.get_latest_measurements("HYSYS")` 중 선택한 출처만 호출한다. 전환할 때 재접속하거나 구독을 바꾸지 않는다. 선택한 쪽에 없는 값은 다른 출처나 이전 값으로 채우지 않는다. 출처 미지정은 `""`, 전체는 인수 생략이다. 전체를 함께 쓸 때는 `(m.origin, m.target, m.quantity)`로 구분한다. 태그명으로 출처를 추정하지 않는다.
+- **공유 센서**가 여러 대상에 연결되면 함수는 대상별로 한 행을 준다. 예를 들어 측정 대상이 `Stream 1; Stream 2`인 센서는 한 번 수신하고 두 행으로 읽는다. 화면의 원본 태그 수와 측정값 수가 다를 수 있다. 그래픽 확장에서 다시 펼치거나 NodeId로 중복 제거하지 않는다.
 - **검증**은 행마다 수행한다. `m.status == "Live"`, `m.value is not None`, 예상 단위 일치를 확인한다. 0은 유효하다. 미매핑, 중복, 누락, 품질 이상이면 이전 숫자를 정상값으로 쓰지 않는다. 결과는 매번 교체해 이름이 바뀌거나 해제된 항목이 남지 않게 한다.
 - **해제** 요청은 Kit 메인 스레드에서 `bridge.request_disconnect()`를 호출한다. 반환값은 요청 접수 여부다. `get_connection_state()`가 `Disconnected`가 되면 해제가 끝난다. 수신만 중지하면 `Connected`와 `Stopped`가 함께 나타난다. 창을 닫아도 계속 수신한다. 사용자가 해제한 경우와 통신 장애로 재연결 중인 경우를 구분한다.
 - 구현을 요청받으면 기존 그래픽 확장의 입력 처리와 종료 코드를 확인하고 연결한다. 그래픽 GUI 배치와 표현 규칙은 미리 정하지 않는다. 별도의 OPC UA 접속, USDA 파일, 그래픽 연동 버튼은 필요 없다.

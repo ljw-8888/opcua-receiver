@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "exts/hd.opcua.bridge"))
 sys.path.append(str(ROOT / "bridge"))
 
 import hd_opcua_bridge as api
-from hd_opcua_bridge.controller import Bridge, category, parent_label, search_rows
+from hd_opcua_bridge.controller import Bridge, category, parent_label, search_rows, compare_sources
 from hd_opcua_bridge.integration import change_kind, import_summary, match_import
 from hd_opcua_bridge.core.telemetry import Segment
 from hd_opcua_bridge.core.bridge_engine import memory_snapshot
@@ -21,7 +21,7 @@ from hd_opcua_bridge.core.mapping import make_rule
 from hd_opcua_bridge.core.measurements import translate
 from hd_opcua_bridge.core.project import load_project
 from hd_opcua_bridge.core.tag_catalog import address_key
-from hd_opcua_bridge.core import workbook
+from hd_opcua_bridge.core import workbook, source_rules as sources
 from test_equivalence import tag, URL
 from bridge_engine import memory_snapshot as desktop_snapshot
 from hd_usda_translator.measurements import translate as desktop_translate
@@ -34,6 +34,36 @@ def mapped(snapshot, fn):
 
 
 class BridgeChecks(unittest.TestCase):
+    def test_one_sensor_many_targets_and_independent_sources(self):
+        from unittest.mock import patch
+        snap = memory_snapshot(URL, "Connected", [tag(0), tag(1), tag(2)])
+        a, b, c = snap.tags
+        rules = {
+            a: sources.make_rule(snap.tags[a], "Stream 1; Stream 10", "Pressure", "barG", origin="HYCONIS"),
+            b: sources.make_rule(snap.tags[b], "Stream 1", "Pressure", "barG", origin="HYSYS"),
+            c: sources.make_rule(snap.tags[c], "Stream 1", "Ratio", "%", origin="HYSYS", input_unit="fract."),
+        }
+        sources.validate(URL, rules)
+        rows = sources.translate(snap, "Live", rules)
+        outputs = sources.expand(rows, rules, URL)
+        frame = Frame(None, rules, snap, rows, {}, {}, outputs=outputs)
+        owner = Bridge.__new__(Bridge)
+        owner.rx, owner.closed = SimpleNamespace(frame=frame), False
+        with patch.object(api, "_owner", owner):
+            self.assertEqual(len(api.get_latest_measurements()), 4)
+            self.assertEqual([m.value for m in api.get_latest_measurements("HYCONIS")], [0, 0])
+            self.assertEqual([m.value for m in api.get_latest_measurements("HYSYS")], [1/1024, 200/1024])
+            self.assertEqual(api.get_latest_measurements(""), ())
+            with self.assertRaises(ValueError):
+                api.get_latest_measurements("other")
+            self.assertEqual(search_rows(frame, "Stream 10")[0], [a])
+            self.assertEqual(search_rows(frame, "Stream 1", origin="HYSYS")[0], [b, c])
+            self.assertEqual(len(compare_sources(frame, "Stream 1")), 2)
+            self.assertEqual(set(compare_sources(frame)["Stream 10", "Pressure"]), {"HYCONIS"})
+            self.assertEqual(len(compare_sources(frame)["Stream 1", "Pressure"]), 2)
+            owner.closed = True
+            self.assertFalse(api.get_latest_measurements("HYCONIS"))
+
     def test_recheck_other_endpoint(self):
         before = memory_snapshot(URL, "Connected", [tag(i) for i in range(1, 6)])
         rules = mapped(before, make_rule)
@@ -61,7 +91,7 @@ class BridgeChecks(unittest.TestCase):
         snippets = [block.split("```", 1)[0] for block in guide.split("```python\n")[1:]]
         scope = {}
         for code in snippets:
-            if "def read_values():" in code or "def on_readings(" in code:
+            if "def read_values(" in code or "def on_readings(" in code:
                 exec(compile(code, "graphics.md", "exec"), scope)
         obj = SimpleNamespace()
         row = SimpleNamespace(target="Stream 1", quantity="Pressure", value=0, unit="barG", status="Live")
@@ -79,6 +109,8 @@ class BridgeChecks(unittest.TestCase):
                 scope["on_readings"](obj, "Connected", "Live", scope["read_values"]())
                 self.assertEqual(obj.pressure, expected)
             self.assertEqual(read.call_count, len(cases))
+            scope["read_values"]("HYSYS")
+            read.assert_called_with("HYSYS")
             read.return_value = (row, row)
             self.assertEqual(scope["read_values"]()[("Stream 1", "Pressure")][2], "Duplicate")
 
@@ -177,6 +209,33 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         await self.b.shutdown()
         self.assertFalse(self.b.rx.thread.is_alive())
         self.temp.cleanup()
+
+    async def test_confirmed_address_change_preserves_source_and_requires_review(self):
+        b = self.b
+        snap = memory_snapshot(URL, "Connected", [tag(1)])
+        key, = snap.tags
+        entry = dict(namespace_uri=key[1], node_id=key[2], routes=[], browse_name="X17",
+                     server_unit="", data_type="Double", alias="", unit_override="")
+        b.records = {address_key(*key[1:]): entry}
+        b.needs_review = True
+        b.rules = {key: sources.make_rule(snap.tags[key], "A; B", "Flow", "m/s", origin="HYCONIS")}
+        b.saved_originals[key] = {"browse_name": "X17"}
+        b.save(self.path)
+        b.load(self.path)
+        dest = "opc.tcp://lan.invalid:4840"
+        b.auth = "Username / Password"
+        with self.assertRaises(ValueError):
+            b.change_project_address(dest)
+        b.auth = "Anonymous"
+        b.change_project_address(dest)
+        self.assertTrue(b.needs_review and b.dirty)
+        self.assertIsNone(b.project_path)
+        self.assertFalse(b.active)
+        new = (dest, *key[1:])
+        self.assertEqual(b.rules[new].target_text, "A; B")
+        self.assertEqual(b.saved_originals[new]["browse_name"], "X17")
+        self.assertEqual(load_project(self.path).endpoint, URL)
+        self.assertFalse(b.latest())
 
     async def test_unconfirmed_offline_selection(self):
         b = self.b

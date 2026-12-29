@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 from statistics import median
 
-from .core import mapping, project, tag_files
+from .core import source_rules as mapping, project, tag_files
 from .core.connection_diagnostics import ConnectionLog
 from .core.display_format import search_words
 from .core.live_session import BridgeReceiver
@@ -48,21 +48,24 @@ def parent_label(sample, words=""):
     return max(parents, key=lambda p: sum(contains_word(p.casefold(), t) for t in tokens), default="")
 
 
-def search_rows(frame, words="", state="", scope=None):
+def search_rows(frame, words="", state="", scope=None, origin=None):
     result, totals, hidden = [], Counter(), 0
     for key, m in by_key(frame).items():
         sample = frame.snapshot.tags[key]
+        if origin is not None and getattr(m, "origin", "") != origin:
+            continue
         group = category(m)
         totals[group] += 1
         if scope is not None and key not in scope:
             continue
         desc = frame.rules.get(key)
+        targets = (m.target, *getattr(desc, "extra_targets", ()))
         text = " ".join((sample.path_text, sample.display_name, sample.browse_name, sample.server_name,
-                         key[1], key[2], m.target, m.quantity, m.unit, desc.description if desc else "")).casefold()
+                         key[1], key[2], *targets, getattr(m, "origin", ""), m.quantity, m.unit, desc.description if desc else "")).casefold()
         # Keep a number attached to its label. "Stream 1" must not match
         # Stream 10 just because a parent folder happens to be called "층1".
         tokens = search_words(words)
-        fields = " ".join((m.target, m.quantity)).casefold().split()
+        fields = " ".join((*targets, m.quantity)).casefold().split()
         adjacent = ((a, b) for a, b in zip(tokens, tokens[1:]) if b.isdecimal() and a in fields)
         if any((a, b) not in zip(fields, fields[1:]) for a, b in adjacent):
             continue
@@ -73,6 +76,26 @@ def search_rows(frame, words="", state="", scope=None):
         else:
             result.append(key)
     return result, totals, hidden
+
+
+def compare_sources(frame, words=""):
+    """Use one frame. A shared sensor contributes one row per mapped target."""
+    tokens = search_words(words)
+    groups = {}
+    for m in frame.outputs:
+        if not m.origin or not m.target:
+            continue
+        key = m.target, m.quantity
+        if tokens:
+            name = " ".join(key).casefold()
+            if not all(contains_word(name, token) for token in tokens):
+                continue
+            fields = name.split()
+            if any((a, b) not in zip(fields, fields[1:]) for a, b in zip(tokens, tokens[1:])
+                   if b.isdecimal() and a in fields):
+                continue
+        groups.setdefault(key, {})[m.origin] = m
+    return groups
 
 
 class Bridge:
@@ -111,7 +134,7 @@ class Bridge:
 
     def latest(self):
         frame = self.rx.frame
-        return frame.measurements if not self.closed and frame else ()
+        return frame.outputs if not self.closed and frame else ()
 
     def reception_state(self):
         if self.closed or not self.active:
@@ -160,6 +183,27 @@ class Bridge:
         self.needs_review = bool(self.records)
         self.rules, self.saved_originals = data.rules, data.originals
         self.baseline()
+
+    def change_project_address(self, endpoint):
+        """Use an explicitly confirmed alternate route to the same anonymous server."""
+        self.require_idle()
+        if not self.records or self.mode != "None" or self.auth != "Anonymous":
+            raise ValueError("주소를 변경하려면 새 연결에서 서버와 인증 설정을 확인하세요.")
+        endpoint = validate_endpoint(endpoint)
+        def rekey(entries):
+            return {(endpoint, uri, node): rule for (_, uri, node), rule in entries.items()}
+        rules = rekey(self.rules)
+        mapping.validate(endpoint, rules)
+        self.endpoint, self.rules = endpoint, rules
+        self.saved_originals = rekey(self.saved_originals)
+        self.needs_review = True
+        self.pending = self.project_path = None
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.unresolved.clear()
+        self.chosen.clear()
+        self.registered.clear()
+        self.overrides.clear()
 
     def reset(self):
         self.require_idle()
@@ -354,8 +398,6 @@ class Bridge:
         self.apply(updated)
 
     def export_rules(self, path):
-        if Path(path).exists():
-            mapping.load_rules(path, self.endpoint)
         mapping.save_rules(path, self.endpoint, self.rules, originals=self.export_project().originals)
 
     def check_import(self, rules):

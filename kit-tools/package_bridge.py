@@ -9,7 +9,7 @@ EXTS = ROOT / "exts"
 RX = EXTS / "hd.opcua.receiver"
 TR = EXTS / "hd.usda.translator"
 SOURCES = {
-    ROOT / "bridge": "bridge_engine live_session clock_sync project subscription_info mapping_diff",
+    ROOT / "bridge": "bridge_engine live_session clock_sync project subscription_info mapping_diff source_rules",
     RX / "hd_opcua_receiver": "display_format receiver tag_catalog tag_files tag_schema",
     TR / "hd_usda_translator": "mapping measurements telemetry",
     ROOT / "translator": "workbook",

@@ -9,11 +9,11 @@ from urllib.request import url2pathname
 
 import omni.ui as ui
 
-from .controller import Bridge, by_key, category, search_rows, parent_label
+from .controller import Bridge, by_key, category, search_rows, parent_label, compare_sources
 from .integration import change_kind, import_summary, match_import
-from .core import mapping, tag_files, workbook, project
+from .core import source_rules as mapping, tag_files, workbook, project
 from .core.display_format import korea_time, natural_key
-from .core.mapping_diff import output_changes, describe, summary
+from .core.mapping_diff import output_changes, describe, display_unit, summary
 from .core.receiver import SECURITY_MODES, validate_endpoint
 from .core.tag_catalog import ROOT_NODE, address_key, matches, path_label
 
@@ -45,7 +45,7 @@ STYLE = {
 LABELS = {"Connected": "연결됨", "Disconnected": "연결 안 됨", "Connecting": "연결 중",
           "Reconnecting": "재연결 중", "Live": "정상", "Unmapped": "미매핑", "Excluded": "제외",
           "Mapping changed": "원본 변경", "Check unit": "단위 확인", "Unit unknown": "단위 미확인",
-          "Duplicate": "중복", "Waiting": "수신 대기", "Missing": "값 없음"}
+          "Duplicate": "중복", "Unavailable": "수신 불가", "Waiting": "수신 대기", "Missing": "값 없음"}
 
 
 def label(value):
@@ -69,6 +69,20 @@ def number(value):
 def text(value, width=0, name="", tooltip=None):
     return ui.Label(str(value), name=name, width=width or ui.Fraction(1), height=25,
                     elided_text=True, tooltip=str(value if tooltip is None else tooltip))
+
+
+def mapping_preview(rule):
+    if not rule or rule.excluded:
+        text("제외" if rule else "—")
+        return
+    tip = describe(rule).replace("→", ">")
+    extra = len(getattr(rule, "extra_targets", ()))
+    target = f"{rule.target} +{extra}" if extra else rule.target
+    origin = getattr(rule, "origin", "")
+    unit = display_unit(rule).replace("→", ">")
+    with ui.VStack(width=ui.Fraction(1), height=50):
+        text(f"{target} / {rule.quantity}", tooltip=tip)
+        text(f"{origin}    {unit}".strip(), name="muted", tooltip=tip)
 
 
 def button(title, fn, width=100, enabled=True, name="", **opts):
@@ -131,6 +145,8 @@ class Panel:
         self.scope = ROOT_NODE
         self.expanded = {ROOT_NODE}
         self.descend = False
+        self.origins = {2: None, 3: None}
+        self.comparing = False
         self.filters = ["", "", "", "매핑 완료"]
         self.query = [""] * 4
         self.focus = self.draft = self.frozen = None
@@ -401,6 +417,8 @@ class Panel:
         self.page = self.tab = 0
         self.query = [""] * 4
         self.in_workspace = False
+        self.origins = {2: None, 3: None}
+        self.comparing = False
         self.filters = ["", "", "", "매핑 완료"]
         self.models.clear()
         self.set("endpoint", self.b.endpoint)
@@ -505,6 +523,19 @@ class Panel:
         except ValueError as exc:
             raise ValueError("서버 주소를 opc.tcp://서버주소:포트 형식으로 입력하세요.") from exc
         if b.endpoint and b.endpoint != new_endpoint and (b.project_path or b.records or b.rules):
+            if b.records and b.mode == "None" and b.auth == "Anonymous":
+                async def use_address():
+                    b.change_project_address(new_endpoint)
+                    self.loaded_hash = ""
+                    self.auto.set_value(False)
+                    self.opening = True
+                    self.set("endpoint", new_endpoint)
+                    await self.connect()
+                self.confirm("같은 서버의 주소 변경",
+                             f"저장한 주소    {b.endpoint}\n연결할 주소    {new_endpoint}\n"
+                             "같은 서버의 다른 주소일 때만 진행하세요. 태그를 다시 대조한 뒤 일치하면 수신합니다. "
+                             "원래 설정 파일은 유지됩니다.", use_address, "대조 후 연결", height=230)
+                return
             def new_project():
                 self.reset()
                 self.set("endpoint", new_endpoint)
@@ -531,7 +562,7 @@ class Panel:
         self.tab, self.page, self.scope = 1, 0, ROOT_NODE
         self.descend = False
         self.info("설비를 선택한 뒤 하위 태그를 조회하세요.")
-        if self.opening:
+        if self.opening and b.project_path:
             self.remember(self.auto.as_bool and bool(b.records) and not b.unresolved)
         if check:
             self.review_selection(check, self.opening, project_review=True)
@@ -616,6 +647,8 @@ class Panel:
         self.manual = self.extra = self.stats = False
         self.export_menu = False
         self.tab, self.page = (3 if self.b.has_current_mapping else 2), 0
+        self.comparing = False
+        self.origins = {2: None, 3: None}
         self.filters[3] = "매핑 완료"
         self.query[3] = self.query[2] = ""
         self.set("search3")
@@ -640,7 +673,7 @@ class Panel:
         if self.tab != i:
             self.guard_draft()
             self.focus = self.draft = None
-        self.export_menu = False
+        self.export_menu = self.comparing = False
         self.tab, self.page, self.extra, self.stats = i, 0, False, False
         self.info()
 
@@ -650,7 +683,24 @@ class Panel:
         self.page = 0
         self.changed = True
 
+    def set_origin(self, origin):
+        self.origins[self.tab] = origin
+        self.comparing = self.export_menu = False
+        self.page = 0
+        self.info()
+
+    def toggle_compare(self):
+        self.comparing = not self.comparing
+        self.export_menu = False
+        self.focus = None
+        self.page = 0
+        self.set("search3")
+        self.query[3] = ""
+        self.info()
+
     def clear_search(self):
+        if self.tab in self.origins:
+            self.origins[self.tab] = None
         self.filters[self.tab] = "매핑 완료" if self.tab == 3 else ""
         self.set("search" + str(self.tab))
         self.query[self.tab] = ""
@@ -734,9 +784,9 @@ class Panel:
         if self.b.reception_state() != "Live" or not frame or not frame.snapshot:
             return reception_banner(self.b)
         rows = frame.measurements
-        live = sum(m.status == "Live" and m.value is not None for m in rows)
+        live = sum(m.status == "Live" and m.value is not None for m in frame.outputs)
         mapped = sum(category(m) == "매핑 완료" for m in rows)
-        return f"구독 {len(rows)}    ·    매핑 완료 {mapped}    ·    정상값 {live}"
+        return f"원본 태그 {len(rows)}   ·   매핑 {mapped}   ·   정상 출력 {live}"
 
     def welcome(self, busy):
         recent = self.options.get("recent")
@@ -793,7 +843,7 @@ class Panel:
                     self.action("시작 화면", self.to_home, 90, not busy)
                 path = b.project_path.name if b.project_path else "새 연결 설정"
                 self.path_title = text(self.project_label(), tooltip=b.project_path or path)
-                self.banner = text(self.status_text(b.rx.frame), 310)
+                self.banner = text(self.status_text(b.rx.frame), 342)
                 if busy:
                     if self.disconnecting or self.connecting:
                         ui.Spacer(width=104)
@@ -949,7 +999,7 @@ class Panel:
             text("검색", 44)
             self.field("search" + str(self.tab))
             self.action("초기화", self.clear_search, 76)
-            if self.tab == 3:
+            if self.tab == 3 and not self.comparing:
                 self.action("Excel 내보내기", lambda: self.toggle("export_menu"), 142, not self.frozen,
                             "current" if self.export_menu else "")
 
@@ -1046,6 +1096,39 @@ class Panel:
     def status_key(frame):
         return tuple((k, m.status) for k, m in by_key(frame).items())
 
+    def comparison_table(self, frame):
+        groups = compare_sources(frame, self.query[3])
+        both = sum(len(group) == 2 for group in groups.values())
+        with row():
+            self.action("목록으로", self.toggle_compare, 105)
+            text(f"측정 항목 {len(groups)}개     양쪽 모두 {both}개     한쪽만 {len(groups)-both}개", name="heading")
+        with row():
+            for title in ("측정 대상", "측정 항목", "HYCONIS  실측", "HYSYS  해석"):
+                text(title, name="muted")
+        keys = self.page_items(sorted(groups, key=lambda pair: tuple(map(natural_key, pair))))
+        self.list_scroll = ui.ScrollingFrame()
+        with self.list_scroll, ui.VStack(height=0, spacing=2):
+            for key in keys:
+                with row(28):
+                    text(key[0])
+                    text(key[1])
+                    self.cells[key] = [text("") for _ in mapping.ORIGINS]
+            if not keys:
+                text("일치하는 측정 항목이 없습니다.")
+        text("매핑 없음    해당 출처에 연결한 태그가 없습니다.", name="muted")
+        self.refresh_comparison(groups)
+
+    def refresh_comparison(self, groups):
+        for key, cells in self.cells.items():
+            for origin, cell in zip(mapping.ORIGINS, cells):
+                m = groups.get(key, {}).get(origin)
+                if m is None:
+                    cell.text, cell.tooltip = "매핑 없음", ""
+                else:
+                    cell.text = (f"{number(m.value)} {m.unit}".strip()
+                                 if m.status == "Live" and m.value is not None else label(m.status))
+                    cell.tooltip = f"{m.identifier}    {m.quality}    {korea_time(m.received_at)} KST"
+
     def table(self):
         self.cells.clear()
         self.drawn = frame = self.frozen or self.b.rx.frame
@@ -1105,10 +1188,26 @@ class Panel:
             text("변환 대기 중" if self.b.active else "수신을 시작하세요.")
             return
         with ui.VStack(spacing=4):
-            result, counts, hidden = search_rows(frame, self.query[self.tab], self.filters[self.tab])
+            if self.tab == 3 and self.comparing:
+                self.comparison_table(frame)
+                return
+            if any(getattr(r, "origin", "") for r in frame.rules.values()):
+                with row():
+                    for origin, title in ((None, "전체 출처"), ("HYCONIS", "HYCONIS 실측"),
+                                          ("HYSYS", "HYSYS 해석"), ("", "미지정")):
+                        self.action(title, lambda v=origin: self.set_origin(v), 117, True,
+                                    "current" if self.origins[self.tab] == origin else "")
+                    if self.tab == 3:
+                        ui.Spacer()
+                        self.action("실측 · 해석 비교", self.toggle_compare, 152, True, "primary")
+            else:
+                self.origins[self.tab] = None
+            result, counts, hidden = search_rows(frame, self.query[self.tab], self.filters[self.tab],
+                                                origin=self.origins[self.tab])
             data = by_key(frame)
             if self.tab == 3:
-                result.sort(key=lambda k: (natural_key(data[k].target), natural_key(data[k].quantity)))
+                result.sort(key=lambda k: (natural_key(data[k].target), natural_key(data[k].quantity),
+                                           getattr(data[k], "origin", "")))
             else:
                 result.sort(key=lambda k: natural_key(frame.snapshot.tags[k].path_text))
             if self.tab == 3 and self.export_menu:
@@ -1120,10 +1219,10 @@ class Panel:
             with row():
                 for s in STATES:
                     name = s if s != STATES[0] else ""
-                    n = counts[s] if name else len(data)
+                    n = counts[s] if name else sum(counts.values())
                     self.action(f"{name or '전체'} {n}", lambda v=name: self.filter(v),
                                 ui.Fraction(1), True, "current" if self.filters[self.tab] == name else "")
-            if self.tab == 3 and not counts["매핑 완료"] and not self.query[3]:
+            if self.tab == 3 and not counts["매핑 완료"] and not self.query[3] and self.origins[3] is None:
                 with row():
                     text("현재 수신 목록에 적용된 매핑이 없습니다.")
                     self.action("태그 매핑으로 이동", lambda: self.switch(2), 174, True, "primary")
@@ -1144,6 +1243,9 @@ class Panel:
                     s = frame.snapshot.tags[k]
                     with row(28):
                         first = (s.browse_name or s.display_name) if self.tab == 2 else (data[k].target or "—")
+                        extra = getattr(frame.rules.get(k), "extra_targets", ())
+                        if self.tab == 3 and extra:
+                            first += f" +{len(extra)}"
                         self.action(first, lambda key=k: self.select_row(key), ui.Fraction(1), True,
                                     "current" if self.focus == k else "")
                         self.cells[k] = [text("", width(title), tooltip=s.path_text + "\n" + k[1] + "   " + k[2])
@@ -1205,13 +1307,16 @@ class Panel:
         if self.tab == 1:
             return ("태그", "서버 경로", "NodeId", "수신값", "단위", "품질") + (() if self.small else ("시각 (KST)",))
         if self.tab == 2:
-            return ("원본 태그", "서버 경로", "매핑 상태", "측정 대상", "측정 항목", "출력 단위") + (
+            return ("원본 태그", "서버 경로", "출처", "매핑 상태", "측정 대상", "측정 항목", "출력 단위") + (
                 () if self.small else ("NodeId", "원본값", "원본 단위"))
-        return ("측정 대상", "측정 항목", "값", "단위", "상태") + (
+        return ("측정 대상", "측정 항목", "출처", "값", "단위", "상태") + (
             () if self.small else ("시각 (KST)", "원본 태그", "서버 경로"))
 
     def refresh(self, frame):
         self.drawn = frame
+        if self.tab == 3 and self.comparing and frame:
+            self.refresh_comparison(compare_sources(frame, self.query[3]))
+            return
         rows = by_key(frame)
         tags = self.b.tags if self.tab == 1 else {}
         for key, cells in self.cells.items():
@@ -1230,10 +1335,13 @@ class Panel:
                 continue
             elif self.tab == 2:
                 rule = frame.rules.get(key)
-                values = (parent_label(sample, self.query[self.tab]), category(m), m.target, m.quantity, m.unit, key[2],
+                extra = len(getattr(rule, "extra_targets", ()))
+                target = f"{m.target} +{extra}" if extra else m.target
+                values = (parent_label(sample, self.query[self.tab]), getattr(m, "origin", "") or "—",
+                          category(m), target, m.quantity, m.unit, key[2],
                           number(sample.value), sample.unit or (rule.input_unit if rule else ""))
             else:
-                values = (m.quantity, number(m.value), m.unit, label(m.status), stamp,
+                values = (m.quantity, getattr(m, "origin", "") or "—", number(m.value), m.unit, label(m.status), stamp,
                           sample.browse_name or sample.display_name, parent_label(sample, self.query[self.tab]))
             for cell, v in zip(cells, values):
                 if cell.text != str(v):
@@ -1242,14 +1350,16 @@ class Panel:
             key = self.focus
             s = frame.snapshot.tags[key]
             stamp = korea_time(rows[key].received_at)[11:23]
-            self.detail.text = (f"수신 {stamp or '—'} KST    {s.path_text or s.display_name}   ·   {key[2]}   ·   "
+            targets = mapping.target_text(frame.rules.get(key))
+            prefix = f"{targets}   ·   " if targets else ""
+            self.detail.text = (f"{prefix}수신 {stamp or '—'} KST    {s.path_text or s.display_name}   ·   {key[2]}   ·   "
                                 f"{number(s.value)} {s.unit}   ·   {s.quality}")
             self.detail.tooltip = self.detail.text + "\n" + key[1] + "   " + korea_time(s.received_at)
 
     fields = ("target", "quantity", "input_unit", "unit", "description")
 
     def values(self):
-        return tuple(self.value(k) for k in self.fields) + (self.unitless.as_bool,)
+        return tuple(self.value(k) for k in self.fields) + (self.unitless.as_bool, self.value("origin"))
 
     def has_draft(self):
         return self.draft is not None and self.values() != self.draft
@@ -1273,12 +1383,23 @@ class Panel:
         sample = f.snapshot.tags[key]
         for k in self.fields:
             self.set(k, sample.unit if k == "input_unit" and sample.unit else getattr(r, k, ""))
+        self.set("target", mapping.target_text(r))
+        self.set("origin", getattr(r, "origin", ""))
         self.unitless = ui.SimpleBoolModel(bool(r and r.unitless))
         self.draft = self.values()
 
     def edit_fields(self):
         with row():
-            for k, title in zip(self.fields, ("측정 대상", "측정 항목", "원본 단위", "출력 단위")):
+            text("데이터 출처", 84)
+            names = ("", *mapping.ORIGINS)
+            box = ui.ComboBox(names.index(self.value("origin")), "미지정", *mapping.ORIGINS, width=135, height=27)
+            box.model.add_item_changed_fn(
+                lambda model, *_: self.set("origin", names[model.get_item_value_model().as_int]))
+            text("측정 대상", 72)
+            self.field("target")
+            text("여러 대상은 세미콜론(;)으로 구분", 205, "muted")
+        with row():
+            for k, title in zip(self.fields[1:], ("측정 항목", "원본 단위", "출력 단위")):
                 text(title, 72)
                 self.field(k)
         with row():
@@ -1299,17 +1420,17 @@ class Panel:
 
     def edit(self, kind):
         frame = self.frozen or self.b.frame()
-        rows = search_rows(frame, self.value("search2"), self.filters[2])[0]
+        rows = search_rows(frame, self.value("search2"), self.filters[2], origin=self.origins[2])[0]
         rows.sort(key=lambda k: natural_key(frame.snapshot.tags[k].path_text))
         if self.tab != 2 or self.focus not in rows[self.page * PAGE:(self.page + 1) * PAGE]:
             raise ValueError("편집 중인 원본 태그로 돌아가서 적용하세요.")
         s = frame.snapshot.tags[self.focus]
-        target, quantity, source, unit, desc, unitless = self.values()
+        target, quantity, source, unit, desc, unitless, origin = self.values()
         rule = None
         if kind == "map":
-            rule = mapping.make_rule(s, target, quantity, unit, desc, unitless=unitless, input_unit=source)
+            rule = mapping.make_rule(s, target, quantity, unit, desc, unitless=unitless, input_unit=source, origin=origin)
         elif kind == "exclude":
-            rule = mapping.make_exclusion(s, desc)
+            rule = mapping.base.make_exclusion(s, desc)
         self.b.set_rule(self.focus, rule)
         self.end_edit()
         self.info("매핑 설정을 변경했습니다.")
@@ -1342,7 +1463,7 @@ class Panel:
         self.guard_draft()
         f = self.b.frame()
         async def write(path):
-            await asyncio.to_thread(workbook.template, path, f.snapshot, f.rules)
+            await asyncio.to_thread(workbook.template, path, f.snapshot, f.rules, backend=mapping)
             self.info(f"{path.name}에 매핑 양식을 저장했습니다.")
         self.pick("매핑 Excel 만들기 (.xlsx)", write, ".xlsx", False)
 
@@ -1355,14 +1476,14 @@ class Panel:
         selected = {key: data[key] for key in keys}
         self.export_menu = False
         async def write(path):
-            await asyncio.to_thread(workbook.export_results, path, f.snapshot, f.rules, selected)
-            self.info(f"{path.name}에 변환 결과 {len(selected)}개를 저장했습니다.")
+            count = await asyncio.to_thread(workbook.export_results, path, f.snapshot, f.rules, selected, backend=mapping)
+            self.info(f"{path.name}에 변환 결과 {count}개를 저장했습니다.")
         self.pick("변환 결과 저장 (.xlsx)", write, ".xlsx", False)
 
     def inspect_rows(self, lines):
         with ui.ScrollingFrame(height=344), ui.VStack(height=0, spacing=2):
             for line in lines:
-                text(line)
+                text(line.replace("→", ">"))
 
     def compare(self, path):
         try:
@@ -1378,7 +1499,7 @@ class Panel:
     async def import_excel(self, path):
         self.guard_draft()
         f = self.b.frame()
-        report = await asyncio.to_thread(workbook.inspect_template, path, f.snapshot, f.rules)
+        report = await asyncio.to_thread(workbook.inspect_template, path, f.snapshot, f.rules, backend=mapping)
         self.review_import(path, report.entries, len(report.missing), len(report.changed), report.skipped,
                            report.source)
 
@@ -1462,16 +1583,18 @@ class Panel:
                 text("적용 후", name="muted")
             with ui.ScrollingFrame(height=282), ui.VStack(height=0):
                 for k, rule in entries.items():
-                    with row(26):
+                    with row(52):
                         choices[k].add_value_changed_fn(lambda model, key=k: toggle(key, model.as_bool))
                         ui.CheckBox(model=choices[k], width=25)
                         text(kinds[k], 48, "muted" if kinds[k] == "동일" else "")
                         route = tags[k].path_text
                         short = route.split("\n")[0].removeprefix("Objects › ") if route else tags[k].display_name
-                        text(f"{short}  {k[2]}", 244, tooltip=f"{route}\n{k[1]}   {k[2]}")
-                        text("제외" if k in prior and prior[k].excluded else describe(prior.get(k)))
+                        with ui.VStack(width=244, height=50):
+                            text(short, tooltip=route)
+                            text(k[2], name="muted", tooltip=f"{k[1]}   {k[2]}")
+                        mapping_preview(prior.get(k))
                         text(">", 20)
-                        text("제외" if rule.excluded else describe(rule))
+                        mapping_preview(rule)
             return bind
 
         hint = ("서버 주소가 다릅니다. 같은 설비인지 확인한 뒤 행을 직접 선택하세요." if other else

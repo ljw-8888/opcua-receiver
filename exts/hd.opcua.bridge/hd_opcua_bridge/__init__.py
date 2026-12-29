@@ -2,10 +2,15 @@
 _owner = None
 
 
-def get_latest_measurements():
-    """All selected tags in the last completed conversion, or () while stopped."""
+def get_latest_measurements(origin=None):
+    """Read one snapshot, optionally filtered to HYCONIS, HYSYS or unassigned ("")."""
     owner = _owner
-    return owner.latest() if owner is not None else ()
+    rows = owner.latest() if owner is not None else ()
+    if origin is None:
+        return rows
+    # Import core modules only after Kit has initialized bundled dependencies.
+    from .core.source_rules import select_origin
+    return select_origin(rows, origin)
 
 
 def get_reception_state():

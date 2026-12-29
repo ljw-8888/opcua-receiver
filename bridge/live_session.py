@@ -11,7 +11,7 @@ if __package__ == "hd_opcua_bridge.core":
     from .bridge_engine import capture, memory_snapshot
     from .clock_sync import ServerClock, Timing, publish_time
     from .subscription_info import SubscriptionCapture
-    from .measurements import translate
+    from .source_rules import translate, expand
     from .receiver import Receiver, address_key, validate_endpoint, validate_security
     from .tag_files import browse_selection, check_selection
 else:
@@ -176,8 +176,7 @@ class LiveReceiver(Receiver):
             snapshot = memory_snapshot(self.url, self.state, capture(self, self.overrides))
             status = "Live" if self.state == "Connected" else self.state
             measurements = translate(snapshot, status, self.rules)
-            outputs = (measurements if __package__ == 'hd_opcua_bridge.core'
-                       else expand(measurements, self.rules, snapshot.source))
+            outputs = expand(measurements, self.rules, snapshot.source)
             stamp = datetime.now(timezone.utc)
             ready = time.perf_counter()
             # Keep each tag's own conversion time when only a different tag changed.

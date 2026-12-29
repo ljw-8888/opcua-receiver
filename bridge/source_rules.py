@@ -1,12 +1,16 @@
-"""Windows Bridge mappings. Addresses identify inputs, origins qualify outputs."""
+"""Bridge mappings. Addresses identify inputs, origins qualify outputs."""
 from dataclasses import asdict, dataclass, replace
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hd_usda_translator import mapping as base
-from hd_usda_translator.measurements import Measurement, _readings, current_reading
+if __package__ == "hd_opcua_bridge.core":
+    from . import mapping as base
+    from .measurements import Measurement, _readings, current_reading
+else:
+    from hd_usda_translator import mapping as base
+    from hd_usda_translator.measurements import Measurement, _readings, current_reading
 
 FORMAT = "opcua.data-bridge-map/1"
 ORIGINS = ("HYCONIS", "HYSYS")
@@ -111,11 +115,27 @@ def translate(snapshot, status, rules):
 def expand(rows, rules, source):
     expanded = []
     for m in rows:
+        if not isinstance(m, Reading):
+            m = Reading(**vars(m))
         expanded.append(m)
         rule = rules.get((source, m.namespace_uri, m.identifier))
         for target in getattr(rule, "extra_targets", ()):
             expanded.append(replace(m, target=target))
     return tuple(expanded)
+
+
+def target_text(rule):
+    if rule is None:
+        return ""
+    return rule.target_text if isinstance(rule, SourceRule) else rule.target
+
+
+def select_origin(rows, origin=None):
+    if origin is None:
+        return rows
+    if origin not in ("", *ORIGINS):
+        raise ValueError("데이터 출처를 확인하세요.")
+    return tuple(m for m in rows if getattr(m, "origin", "") == origin)
 
 
 def read_rules(path):

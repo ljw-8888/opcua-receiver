@@ -42,7 +42,8 @@ def summary(rows):
 def describe(rule):
     origin = getattr(rule, "origin", "")
     prefix = f"[{origin}] " if origin else ""
-    return f"{prefix}{rule.target} / {rule.quantity}  [{display_unit(rule)}]" if rule else "—"
+    targets = getattr(rule, "target_text", None)
+    return f"{prefix}{targets or rule.target} / {rule.quantity}  [{display_unit(rule)}]" if rule else "—"
 
 
 def by_output(rules):

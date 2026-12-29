@@ -21,7 +21,7 @@ async def check_running_bridge():
             return
         statuses = Counter(row.status for row in rows)
         live = [m for m in rows if m.status == "Live"]
-        keys = [(m.target, m.quantity) for m in live]
+        keys = [(m.origin, m.target, m.quantity) for m in live]
         if len(set(keys)) != len(keys):
             raise ValueError("Duplicate live output detected")
         if any(m.value is None or not m.target or not m.quantity for m in live):
@@ -31,7 +31,8 @@ async def check_running_bridge():
         if previous is not None and rows is not previous:
             updates += 1
         previous = rows
-        print(f"[Bridge {index}s] {len(rows)} rows, {dict(statuses)}")
+        origins = Counter(m.origin or "Unassigned" for m in live)
+        print(f"[Bridge {index}s] {len(rows)} rows, {dict(statuses)}, live by source {dict(origins)}")
         if index < 5:
             await asyncio.sleep(1)
     print(f"Observed {updates} snapshot changes in five seconds.")
