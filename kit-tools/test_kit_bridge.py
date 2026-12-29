@@ -294,6 +294,67 @@ class ConnectionScreen(unittest.IsolatedAsyncioTestCase):
         self.panel = Panel(asyncio.get_running_loop(), self.prefs)
         self.addAsyncCleanup(self.panel.b.shutdown)
 
+    async def test_export_before_subscription_uses_refreshed_tag_metadata(self):
+        from unittest.mock import AsyncMock, patch
+        p = self.panel
+        p.b.endpoint = URL
+        key = address_key("urn:example", "i=1")
+        tag = dict(identifier=key, namespace_uri="urn:example", node_id="i=1",
+                   browse_name="A", server_unit="", data_type="")
+        p.b.rx.tags = [tag]
+        p.b.chosen.add(key)
+        async def lookup(_):
+            p.b.rx.tags = [dict(tag, data_type="Double", server_unit="bar")]
+        with patch.object(p.b.rx, "metadata", AsyncMock(side_effect=lookup)) as read, patch.object(p, "pick") as pick:
+            p.save_selection()
+            await pick.call_args.args[1](self.project)
+            row = json.loads(self.project.read_text(encoding="utf-8"))["tags"][0]
+            self.assertEqual((row["data_type"], row["server_unit"]), ("Double", "bar"))
+            await p.export_tags({key})
+            read.assert_awaited_once_with({key})
+        self.assertEqual(p.b.progress, "")
+
+    async def test_file_errors_point_to_the_correct_menu(self):
+        p = self.panel
+        p.b.endpoint = URL
+        p.b.save(self.project)
+        with self.assertRaisesRegex(ValueError, "기존 설정 불러오기"):
+            await p.import_selection(self.project)
+        self.assertEqual(p.read_mapping(self.project), (URL, {}))
+        self.project.write_text(json.dumps(dict(version=1, tags=[], endpoint=URL)), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "목록 관리"):
+            p.read_mapping(self.project)
+        p.b.endpoint = URL + "/other"
+        with self.assertRaisesRegex(ValueError, "서버 주소"):
+            await p.import_selection(self.project)
+        self.project.write_text(json.dumps(dict(rules=[])), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "태그 매핑"):
+            await p.import_selection(self.project)
+
+    async def test_selection_legacy_metadata_and_known_type_are_distinct(self):
+        from unittest.mock import AsyncMock, patch
+        p = self.panel
+        p.b.endpoint = URL
+        rows = [dict(namespace_uri="urn:example", node_id=f"i={i}", routes=[], browse_name="A",
+                     server_unit="", data_type=t, alias="", unit_override="") for i, t in enumerate(("", "Float"))]
+        self.project.write_text(json.dumps(dict(version=1, tags=rows, endpoint=URL)), encoding="utf-8")
+        with patch.object(p.b, "review", AsyncMock(return_value=(0, [], [], []))) as review:
+            await p.import_selection(self.project)
+        records = review.await_args.args[0]
+        self.assertTrue(records[address_key("urn:example", "i=0")]["metadata_pending"])
+        self.assertNotIn("metadata_pending", records[address_key("urn:example", "i=1")])
+
+    async def test_before_and_during_subscription_columns(self):
+        p = self.panel
+        p.tab = 1
+        self.assertEqual(p.headings(), ("태그", "서버 경로", "NodeId", "단위"))
+        p.b.rx.selected = {"tag"}
+        self.assertIn("시각 (KST)", p.headings())
+        p.small = True
+        self.assertIn("수신값", p.headings())
+        self.assertNotIn("시각 (KST)", p.headings())
+        p.b.rx.selected = set()
+
     async def test_legacy_preferences_only_restore_the_shortcut(self):
         p = self.panel
         self.assertTrue(p.home)

@@ -99,6 +99,33 @@ def checked(title, model):
         ui.Label(title, width=0, height=26)
 
 
+JSON_HINTS = {
+    "project": "연결 설정 파일입니다. 시작 화면의 ‘기존 설정 불러오기’에서 여세요.",
+    "selection": "수신 목록입니다. 서버에 연결한 뒤 ‘수신 태그 → 목록 관리 → JSON 불러오기’에서 여세요.",
+    "rules": "매핑 파일입니다. 수신을 시작한 뒤 ‘태그 매핑 → 매핑 불러오기 (JSON)’에서 여세요.",
+    "invalid": "JSON 파일을 읽을 수 없습니다. 파일 형식과 내용을 확인하세요.",
+}
+
+
+def json_kind(path):
+    """Only diagnose a file after its normal loader rejected it."""
+    try:
+        if path.stat().st_size > 64 * 1024 * 1024:
+            return ""
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return "invalid"
+    if not isinstance(data, dict):
+        return ""
+    if data.get("format") == project.FORMAT:
+        return "project"
+    if "tags" in data:
+        return "selection"
+    if "rules" in data:
+        return "rules"
+    return ""
+
+
 def local_path(filename, dirname):
     url = urlsplit(dirname)
     if url.scheme == "file":
@@ -143,7 +170,8 @@ class Panel:
         self.focus = self.draft = self.frozen = None
         self.notice = ""
         self.error = self.closed = self.small = False
-        self.compact = False
+        self.compact = self.narrow = self.split_tools = self.tiny = False
+        self.wide = False
         self.manual = self.extra = self.stats = False
         self.task = self.picker = self.dialog = self.window = self.frame = None
         self.changed = True
@@ -306,9 +334,12 @@ class Panel:
         self.task = asyncio.ensure_future(work())
         self.changed = True
 
-    def action(self, name, fn, width=100, enabled=True, style=""):
+    def action(self, name, fn, width=100, enabled=True, style="", tip=None):
         busy = self.task and not self.task.done()
-        return button(name, lambda: self.invoke(fn), width, enabled and not busy, style)
+        widget = button(name, lambda: self.invoke(fn), width, enabled and not busy, style)
+        if tip:
+            widget.tooltip = tip
+        return widget
 
     def toggle(self, key):
         setattr(self, key, not getattr(self, key))
@@ -408,14 +439,9 @@ class Panel:
         try:
             self.b.load(path)
         except ValueError as exc:
-            try:
-                obj = json.loads(path.read_text("utf-8-sig")) if path.stat().st_size <= 64 * 1024 * 1024 else {}
-            except ValueError:
-                obj = {}
-            if isinstance(obj, dict) and "rules" in obj:
-                raise ValueError("매핑 전용 파일입니다. 수신 후 ‘태그 매핑 → JSON 불러오기’에서 여세요.") from exc
-            if isinstance(obj, dict) and "tags" in obj:
-                raise ValueError("태그 목록입니다. 연결 후 ‘수신 태그 → 목록 관리’에서 불러오세요.") from exc
+            kind = json_kind(path)
+            if kind and kind != "project":
+                raise ValueError(JSON_HINTS[kind]) from exc
             raise ValueError("연결 설정 JSON 파일을 확인하세요.") from exc
         self.configure()
         self.opening = True
@@ -496,7 +522,7 @@ class Panel:
             def new_project():
                 self.reset()
                 self.set("endpoint", new_endpoint)
-                self.info("새 서버에 연결하고 태그를 수신한 뒤 ‘JSON 불러오기’에서 이전 매핑을 여세요.")
+                self.info("새 서버에서 수신을 시작한 뒤 ‘매핑 불러오기 (JSON)’에서 이전 설정을 여세요.")
             self.confirm("서버 주소 변경", f"저장한 주소    {b.endpoint}\n입력한 주소    {new_endpoint}\n"
                          "새 연결로 전환하면 저장하지 않은 변경 사항이 사라집니다.\n"
                          "새 서버에서 수신한 뒤 기존 프로젝트나 매핑 JSON을 대조할 수 있습니다.",
@@ -548,7 +574,7 @@ class Panel:
         self.retry_review = project_review
         note = f"일치 {count}개    미조회 {len(missing)}개    변경 {len(changed)}개    조회 실패 {len(failed)}개"
         if project_review:
-            self.info(note + "    ‘설정 다시 대조’에서 확인하세요.")
+            self.info(note + "    다시 확인하려면 ‘저장 태그 대조 후 수신’을 누르세요.")
         if not self.visible():
             return
         def differences():
@@ -566,7 +592,7 @@ class Panel:
     def show_held(self):
         lines = [line for detail in self.b.held_details.values() for line in detail]
         self.confirm("수신 보류 태그", f"보류 {len(self.b.unresolved)}개    설정값 > 서버값\n"
-                     "수신 중지 후 ‘수신 태그 > 목록 관리 > 설정 다시 대조’에서 확인할 수 있습니다.",
+                     "다시 확인하려면 수신을 중지한 뒤 ‘수신 태그’에서 ‘저장 태그 대조 후 수신’을 누르세요.",
                      None, "닫기", build=lambda: self.inspect_rows(lines))
 
     async def disconnect(self, pending):
@@ -692,7 +718,12 @@ class Panel:
         busy = bool(self.task and not self.task.done())
         self.small = self.window.width < 945
         self.compact = self.window.height < 630
-        meta = (rx.state, rx.connections, b.active, busy, self.small, self.compact, self.tab)
+        self.split_tools = self.window.width < 1020
+        self.wide = self.window.width >= 1250
+        self.narrow = self.window.width < 860
+        self.tiny = self.window.width < 720
+        meta = (rx.state, rx.connections, b.active, busy, self.small, self.compact, self.tab,
+                self.split_tools, self.narrow, self.wide, self.tiny)
         if self.changed or meta != self.version:
             self.version, self.changed = meta, False
             self.fit_window()
@@ -725,6 +756,8 @@ class Panel:
         if current and current.error:
             self.footer.text = current.error
         self.banner.text = self.status_text(current)
+        self.banner.tooltip = self.banner.text
+        self.footer.tooltip = self.footer.text
         if self.tab == 0:
             self.path_title.text = self.project_label()
         if self.tab and self.list_area:
@@ -750,7 +783,14 @@ class Panel:
 
     def project_label(self):
         name = self.b.project_path.name if self.b.project_path else "새 연결 설정"
-        return name + ("   ·   변경됨" if self.dirty() else "")
+        changed = self.dirty()
+        if self.narrow:
+            name = name.removesuffix(".project.json")
+            if self.b.unresolved and self.b.connected:
+                return "변경됨" if changed else "연결 설정"
+            if len(name) > 12:
+                name = name[:9] + "…"
+        return name + ("   ·   변경됨" if changed else "")
 
     def status_text(self, frame):
         if self.disconnecting:
@@ -763,8 +803,8 @@ class Panel:
         live = sum(m.status == "Live" and m.value is not None for m in frame.outputs)
         mapped = sum(category(m) == "매핑 완료" for m in rows)
         if self.b.unresolved:
-            return f"설정 {len(self.b.unresolved) + len(rows)}   ·   수신 {len(rows)}   ·   정상 출력 {live}"
-        return f"원본 태그 {len(rows)}   ·   매핑 {mapped}   ·   정상 출력 {live}"
+            return f"보류 {len(self.b.unresolved)}개  ·  수신 {len(rows)}개  ·  정상 측정값 {live}개"
+        return f"수신 태그 {len(rows)}개  ·  매핑 {mapped}개  ·  정상 측정값 {live}개"
 
     def welcome(self, busy):
         recent = self.recent
@@ -826,7 +866,10 @@ class Panel:
                     self.action("시작 화면", self.to_home, 90, not busy)
                 path = b.project_path.name if b.project_path else "새 연결 설정"
                 self.path_title = text(self.project_label(), tooltip=b.project_path or path)
-                self.banner = text(self.status_text(b.rx.frame), 320 if self.small else 342)
+                banner_width = 284 if self.tiny else 342 if self.small else 385
+                if self.narrow and not b.active:
+                    banner_width = 162
+                self.banner = text(self.status_text(b.rx.frame), banner_width)
                 if b.unresolved and b.connected:
                     self.action(f"보류 {len(b.unresolved)}개", self.show_held, 96, not busy, "current")
                 if busy:
@@ -845,9 +888,9 @@ class Panel:
                                 not busy and (i == 0 or (i == 1 and rx.worker) or b.active or self.frozen),
                                 "current" if i == self.tab else "")
                 ui.Spacer()
-                self.action("설정 저장" if self.small else "연결 설정 저장",
-                            self.save_dialog, 93 if self.small else 136,
-                            (b.connected or b.project_path or b.records) and not busy)
+                self.action("연결 설정 저장", self.save_dialog, 136,
+                            (b.connected or b.project_path or b.records) and not busy,
+                            tip="서버 주소, 보안 설정, 수신 목록과 매핑을 JSON 파일 하나에 저장합니다.")
             ui.Line(height=1)
             with ui.ZStack(enabled=not busy or self.tab == 0):
                 if self.tab == 0:
@@ -935,19 +978,21 @@ class Panel:
         b = self.b
         if self.tab == 1:
             with row():
-                if self.retry_review and not b.active:
-                    self.action("설정 다시 대조", self.recheck, 132, True, "primary")
-                self.action("직접 등록", lambda: self.toggle("manual"), 93, not b.active)
-                self.action("목록 관리", lambda: self.toggle("extra"), 93)
+                self.action("태그 직접 등록", lambda: self.toggle("manual"), 126, not b.active,
+                            "current" if self.manual and not b.active else "")
+                self.action("목록 관리", lambda: self.toggle("extra"), 98, True, "current" if self.extra else "")
+                if not b.active and (self.retry_review or b.unresolved or (self.extra and b.records)):
+                    self.action("저장 태그 대조 후 수신", self.recheck, 180, True,
+                                "primary" if self.retry_review else "",
+                                "저장한 태그가 모두 일치하면 수신을 시작합니다.")
                 ui.Spacer()
-                text(f"수신 선택 {len(b.chosen)}개", 124)
             if self.extra:
                 with row():
-                    self.action("목록 저장", self.save_selection, 100, b.chosen)
-                    self.action("목록 불러오기", lambda: self.pick("수신 목록 불러오기 (.json)", self.import_selection), 125, not b.active)
-                    self.action("조회 목록 Excel", self.export_catalog, 135)
-                    if not self.retry_review:
-                        self.action("설정 다시 대조", self.recheck, 136, b.records and not b.active)
+                    text("수신 목록", 85, "heading")
+                    self.action("JSON 불러오기", lambda: self.pick("수신 목록 불러오기 (.json)", self.import_selection),
+                                138, not b.active, tip="서버에서 확인한 태그를 수신 목록에 추가합니다.")
+                    self.action("JSON 저장", self.save_selection, 110, b.chosen,
+                                tip=f"선택한 태그 {len(b.chosen)}개를 저장합니다. 검색 조건은 적용하지 않습니다.")
             if self.manual and not b.active:
                 with row():
                     for key, title in (("uri", "Namespace URI"), ("node", "NodeId")):
@@ -960,24 +1005,34 @@ class Panel:
                     self.field("manual_unit")
                     self.action("목록에 추가", self.add_tag, 110)
         elif self.tab == 2 and not (self.compact and self.draft is not None):
+            def json_buttons():
+                self.action("매핑 불러오기 (JSON)", lambda: self.pick("매핑 JSON 불러오기 (.json)", self.import_json),
+                            168, not self.frozen, tip="매핑 파일이나 연결 설정에서 매핑만 불러옵니다.")
+                self.action("매핑 저장 (JSON)", self.export_json, 146, b.rules and not self.frozen,
+                            tip="다른 수신 목록에도 적용할 수 있도록 매핑만 저장합니다.")
             with row():
-                self.action("매핑 Excel 만들기", self.write_excel, 147, not self.frozen)
-                self.action("Excel 불러오기", lambda: self.pick("매핑 Excel 불러오기 (.xlsx)", self.import_excel),
-                            133, not self.frozen)
-                ui.Spacer(width=8)
-                self.action("JSON 불러오기", lambda: self.pick("매핑 JSON 불러오기 (.json)", self.import_json),
-                            132, not self.frozen)
-                self.action("JSON 저장", self.export_json, 100, b.rules and not self.frozen)
-                if not self.small:
+                self.action("매핑 Excel 만들기", self.write_excel, 150, not self.frozen,
+                            tip="수신 중인 모든 태그와 기존 매핑을 Excel 양식에 채워 저장합니다.")
+                self.action("작성한 Excel 불러오기", lambda: self.pick("매핑 Excel 불러오기 (.xlsx)", self.import_excel),
+                            178, not self.frozen, tip="작성한 양식을 열고 적용할 행을 선택합니다.")
+                if not self.tiny:
+                    ui.Spacer(width=10)
+                    json_buttons()
+                if not self.split_tools:
                     ui.Spacer()
                     self.mapping_commands()
-            if self.small:
+            if self.split_tools:
                 with row():
+                    if self.tiny:
+                        json_buttons()
+                        ui.Spacer()
                     self.mapping_commands()
         with row():
             text("검색", 44)
             self.field("search" + str(self.tab))
-            self.action("초기화", self.clear_search, 76)
+            only_search = self.tab == 1 or self.comparing
+            self.action("검색 지우기" if only_search else "검색·필터 초기화", self.clear_search,
+                        106 if only_search else 144)
             if self.tab == 3 and not self.comparing:
                 self.action("Excel 내보내기", lambda: self.toggle("export_menu"), 142, not self.frozen,
                             "current" if self.export_menu else "")
@@ -1056,20 +1111,69 @@ class Panel:
             self.set(k)
         self.info("수신 목록에 추가했습니다.")
 
+    async def export_tags(self, keys):
+        # Browsing defers type/unit reads. The worker replaces the catalog copy
+        # after metadata(), so reselect by address before serialising the tags.
+        b = self.b
+        tags = b.tags
+        if not keys or not keys.issubset(tags):
+            raise ValueError("내보낼 태그를 다시 조회하세요.")
+        missing = {k for k in keys if not tags[k].get("data_type")}
+        if missing:
+            self.b.progress = f"태그 {len(missing)}개의 자료형과 단위 확인 중"
+            try:
+                await b.rx.metadata(missing)
+            finally:
+                self.b.progress = ""
+        rows = [t for t in b.rx.tags if t["identifier"] in keys]
+        if len(rows) != len(keys):
+            raise ValueError("태그 목록이 바뀌었습니다. 다시 조회하세요.")
+        return rows
+
     def save_selection(self):
         b = self.b
-        tags = [t for t in b.rx.tags if t["identifier"] in b.chosen]
-        self.pick("수신 목록 저장 (.json)", lambda p: tag_files.save_selection(p, b.endpoint, tags, b.overrides), ".json", False)
+        keys = set(b.chosen)
+        async def write(path):
+            tags = await self.export_tags(keys)
+            unknown = sum(not t.get("data_type") for t in tags)
+            if unknown:
+                raise ValueError(f"태그 {unknown}개의 자료형을 확인할 수 없어 저장하지 못했습니다. 다시 조회하세요.")
+            tag_files.save_selection(path, b.endpoint, tags, b.overrides)
+            self.info(f"{path.name}에 수신할 태그 {len(tags)}개를 저장했습니다.")
+        self.pick("수신 목록 저장 (.json)", write, ".json", False)
 
     async def import_selection(self, path):
-        self.review_selection(await self.b.review(tag_files.load_selection(path, self.b.endpoint)))
+        try:
+            records = tag_files.load_selection(path, self.b.endpoint)
+        except ValueError as exc:
+            if str(exc) == "Endpoint mismatch":
+                raise ValueError("목록에 저장된 서버 주소가 현재 연결된 주소와 다릅니다.") from exc
+            if str(exc) == "Selection file too large":
+                raise ValueError("수신 목록 파일은 32 MB까지 불러올 수 있습니다.") from exc
+            if str(exc) == "Invalid tag list":
+                kind = json_kind(path)
+                if kind and kind != "selection":
+                    raise ValueError(JSON_HINTS[kind]) from exc
+            raise ValueError("수신 목록을 읽을 수 없습니다. ‘목록 관리’에서 저장한 JSON 파일을 선택하세요.") from exc
+        # As with older project files, resolve omitted metadata on the server.
+        # The receiver still checks the saved path, address, name and overrides.
+        for record in records.values():
+            if not record["data_type"] and not record["server_unit"]:
+                record["metadata_pending"] = True
+        self.review_selection(await self.b.review(records))
 
     async def recheck(self):
         self.review_selection(await self.b.review(self.b.records), auto=True, project_review=True)
 
     def export_catalog(self):
-        rows = self.visible_tags()
-        self.pick("태그 목록 저장 (.xlsx)", lambda p: tag_files.export_catalog(p, self.b.endpoint, rows), ".xlsx", False)
+        keys = {t["identifier"] for t in self.visible_tags()}
+        async def write(path):
+            rows = await self.export_tags(keys)
+            await asyncio.to_thread(tag_files.export_catalog, path, self.b.endpoint, rows)
+            unknown = sum(not t.get("data_type") for t in rows)
+            hint = f"  자료형 미확인 {unknown}개" if unknown else ""
+            self.info(f"{path.name}에 태그 {len(rows)}개와 서버 경로를 저장했습니다.{hint}")
+        self.pick("현재 목록 Excel 내보내기 (.xlsx)", write, ".xlsx", False)
 
     @staticmethod
     def status_key(frame):
@@ -1126,21 +1230,31 @@ class Panel:
                         self.info()
                         if held:
                             self.info(f"보류 중인 태그 {len(held)}개는 전체 선택에서 제외했습니다. 변경 내용을 확인하세요.")
+                    def selection_buttons():
+                        self.action("전체 선택", lambda: pick(True), 88, keys,
+                                    tip="검색 조건에 맞는 모든 페이지의 태그를 선택합니다.")
+                        self.action("전체 선택 해제", lambda: pick(False), 120, keys,
+                                    tip="현재 목록의 모든 페이지에서 선택을 해제합니다.")
+                    browse = self.scope not in ("chosen", "all") and not self.b.active
+                    split = browse and self.narrow
                     with row():
-                        if self.scope not in ("chosen", "all") and not self.b.active:
-                            self.action("하위 태그 조회", lambda: self.scan(self.scope, True), 136, True, "primary")
-                            refresh = self.action("새로고침", lambda: self.scan(self.scope, True, True), 92)
-                            refresh.tooltip = "서버에서 하위 태그를 다시 조회합니다."
-                        scope = "검색 결과" if self.query[1] else "현재 목록"
-                        suffix = " · 모든 페이지" if len(tags) > PAGE else ""
-                        text(f"{scope} {len(tags):,}개" + suffix)
-                        self.action("전체 선택", lambda: pick(True), 90, keys and not self.b.active)
-                        self.action("전체 선택 해제", lambda: pick(False), 121, keys and not self.b.active)
-                    items = self.page_items(tags)
+                        if browse:
+                            self.action("하위 태그 조회", lambda: self.scan(self.scope, True), 126, True, "primary")
+                            self.action("새로고침", lambda: self.scan(self.scope, True, True), 88,
+                                        tip="서버에서 하위 태그를 다시 조회합니다.")
+                        self.action("현재 목록 내보내기 (Excel)", self.export_catalog, 207, tags,
+                                    tip=f"체크 여부와 관계없이 모든 페이지의 태그 {len(tags)}개를 저장합니다.")
+                        ui.Spacer()
+                        if not split and not self.b.active:
+                            selection_buttons()
+                    if split and self.tiny:
+                        with row():
+                            selection_buttons()
+                    items = self.page_items(tags, selection_buttons if split and not self.tiny else None)
                     with row():
                         text("선택", 46)
                         for h in self.headings():
-                            text(h, name="muted")
+                            text(h, self.tag_width(h), name="muted")
                     if not items:
                         self.empty_tag_list()
                         self.refresh(frame)
@@ -1154,8 +1268,9 @@ class Panel:
                                 check = ui.SimpleBoolModel(k in self.b.chosen)
                                 ui.CheckBox(model=check, width=46, enabled=not self.b.active)
                                 check.add_value_changed_fn(lambda model, key=k: self.set_checked(key, model.as_bool))
-                                self.cells[full] = [text("", tooltip=t.get("path_text", "") + "\n" + t["namespace_uri"]
-                                                         + "   " + t["node_id"]) for _ in self.headings()]
+                                self.cells[full] = [text("", self.tag_width(h), tooltip=t.get("path_text", "") + "\n"
+                                                         + t["namespace_uri"] + "   " + t["node_id"])
+                                                    for h in self.headings()]
             self.refresh(frame)
             return
         if not frame or not frame.snapshot:
@@ -1203,27 +1318,36 @@ class Panel:
                 with row():
                     text("현재 수신 목록에 적용된 매핑이 없습니다.")
                     self.action("태그 매핑으로 이동", lambda: self.switch(2), 174, True, "primary")
-            if (self.query[self.tab] and not compact_edit) or hidden:
+            if (self.query[self.tab] and not compact_edit and len(result) <= PAGE) or hidden:
                 with row():
                     text(f"검색 결과 {len(result)}개" if self.query[self.tab] else f"표시 {len(result)}개")
                     if hidden:
                         self.action(f"필터로 숨긴 {hidden}개도 보기", self.unfilter, 230)
+            weights = {"서버 경로": 2.3, "원본 태그": 1.65, "측정 대상": 1.36,
+                       "측정 항목": 1.46, "NodeId": 1.58, "시각 (KST)": 1.25,
+                       "단위": .78, "출력 단위": .8, "원본 단위": .8}
             def width(column):
-                return ui.Fraction(1.75 if column == "서버 경로" else 1)
-            with row():
-                for title in self.headings():
-                    text(title, width(title), name="muted")
+                return ui.Fraction(weights.get(column, 1))
             items = self.page_items(result)
+            titles = self.headings()
+            total = sum(weights.get(h, 1) for h in titles)
+            first_width = (self.window.width - 30 - 5 * len(titles)) * weights[titles[0]] / total
+            with row():
+                for title in titles:
+                    text(title, width(title), name="muted")
             self.list_scroll = ui.ScrollingFrame()
             with self.list_scroll, ui.VStack(height=0, spacing=2):
                 for k in items:
                     s = frame.snapshot.tags[k[:3]]
                     with row(28):
                         first = (s.browse_name or s.display_name) if self.tab == 2 else (data[k].target or "—")
-                        self.action(first, lambda key=k: self.select_row(key), ui.Fraction(1), True,
-                                    "current" if self.focus == k else "")
+                        # Long plant names must not move the other columns in this row.
+                        limit = max(5, int(first_width / (9 if first.isascii() else 16)))
+                        caption = first if len(first) <= limit else first[:limit-4] + "…" + first[-3:]
+                        self.action(caption, lambda key=k: self.select_row(key), width(titles[0]), True,
+                                    "current" if self.focus == k else "", first)
                         self.cells[k] = [text("", width(title), tooltip=s.path_text + "\n" + k[1] + "   " + k[2])
-                                         for title in self.headings()[1:]]
+                                         for title in titles[1:]]
                         for cell in self.cells[k]:
                             cell.set_mouse_pressed_fn(lambda x, y, btn, mods, key=k:
                                                       self.invoke(self.select_row, key) if btn == 0 else None)
@@ -1300,25 +1424,41 @@ class Panel:
         self.confirm("보류 태그 선택", "설정값 > 서버값\n현재 서버 정보로 이 태그를 선택하시겠습니까?",
                      select, "현재 태그 선택", build=lambda: self.inspect_rows(detail))
 
-    def page_items(self, rows):
+    def page_items(self, rows, extra=None):
         last = max(0, (len(rows) - 1) // PAGE)
         self.page = min(last, max(self.page, 0))
         start = self.page * PAGE
-        if last:
+        if last or self.tab == 1:
             def turn(n):
                 self.page += n
             with row():
-                text(f"{start + 1}–{min(start + PAGE, len(rows))} / {len(rows)}개")
-                self.action("이전", lambda: turn(-1), 64, self.page)
-                self.action("다음", lambda: turn(1), 64, self.page < last)
+                scope = "검색 결과" if self.query[self.tab] else "전체"
+                span = f" 중 {start + 1}–{min(start + PAGE, len(rows))}" if last else ""
+                text(f"{scope} {len(rows):,}개{span}", name="muted")
+                if last:
+                    self.action("이전", lambda: turn(-1), 58, self.page)
+                    self.action("다음", lambda: turn(1), 58, self.page < last)
+                if extra:
+                    extra()
         return rows[start:start + PAGE]
+
+    def tag_width(self, title):
+        if title == "서버 경로":
+            return ui.Fraction(1.4 if self.b.active else 1.8)
+        if title == "단위":
+            return 59 if self.small else 72
+        if title == "품질":
+            return 71 if self.small else 84
+        return ui.Fraction(1)
 
     def headings(self):
         if self.tab == 1:
+            if not self.b.active:
+                return ("태그", "서버 경로", "NodeId", "단위")
             return ("태그", "서버 경로", "NodeId", "수신값", "단위", "품질") + (() if self.small else ("시각 (KST)",))
         if self.tab == 2:
             return ("원본 태그", "서버 경로", "출처", "매핑 상태", "측정 대상", "측정 항목", "출력 단위") + (
-                () if self.small else ("NodeId", "원본값", "원본 단위"))
+                ("NodeId",) if self.wide else ()) + (() if self.small else ("원본값", "원본 단위"))
         return ("측정 대상", "측정 항목", "출처", "값", "단위", "상태") + (
             () if self.small else ("시각 (KST)", "원본 태그", "서버 경로"))
 
@@ -1339,9 +1479,12 @@ class Panel:
                 if not t:
                     continue
                 alias = self.b.overrides.get(t["identifier"], {}).get("metric")
-                values = (alias or t.get("browse_name") or t["metric"], path_label(t, query=self.query[1]),
-                          key[2], number(sample.value) if sample else "", sample.unit if sample else t.get("unit", ""),
-                          (sample.quality if sample.state == "Current" else label(sample.state)) if sample else "", stamp)
+                values = (alias or t.get("browse_name") or t["metric"], path_label(t, query=self.query[1]), key[2])
+                if self.b.active:
+                    values += (number(sample.value) if sample else "", sample.unit if sample else t.get("unit", ""),
+                               (sample.quality if sample.state == "Current" else label(sample.state)) if sample else "", stamp)
+                else:
+                    values += (t.get("unit", ""),)
             elif not m:
                 continue
             elif self.tab == 2:
@@ -1349,14 +1492,18 @@ class Panel:
                 extra = len(getattr(rule, "extra_targets", ()))
                 target = f"{m.target} +{extra}" if extra else m.target
                 values = (parent_label(sample, self.query[self.tab]), getattr(m, "origin", "") or "—",
-                          category(m), target, m.quantity, m.unit, key[2],
-                          number(sample.value), sample.unit or (rule.input_unit if rule else ""))
+                          category(m), target, m.quantity, m.unit)
+                if self.wide:
+                    values += (key[2],)
+                values += (number(sample.value), sample.unit or (rule.input_unit if rule else ""))
             else:
                 values = (m.quantity, getattr(m, "origin", "") or "—", number(m.value), m.unit, label(m.status), stamp,
                           sample.browse_name or sample.display_name, parent_label(sample, self.query[self.tab]))
             for cell, v in zip(cells, values):
                 if cell.text != str(v):
                     cell.text = str(v)
+                    if self.tab == 1:
+                        cell.tooltip = f"{v}\n{t.get('path_text', '')}\n{key[1]}   {key[2]}"
         if self.tab in (2, 3) and self.detail and self.focus in rows:
             key = self.focus
             s = frame.snapshot.tags[key[:3]]
@@ -1489,19 +1636,32 @@ class Panel:
         async def write(path):
             count = await asyncio.to_thread(workbook.export_outputs, path, f.snapshot, f.rules, selected)
             self.info(f"{path.name}에 변환 결과 {count}개를 저장했습니다.")
-        self.pick("변환 결과 저장 (.xlsx)", write, ".xlsx", False)
+        self.pick("변환 결과 Excel 저장 (.xlsx)", write, ".xlsx", False)
 
     def inspect_rows(self, lines):
         with ui.ScrollingFrame(height=344), ui.VStack(height=0, spacing=2):
             for line in lines:
                 text(line.replace("→", ">"))
 
-    def compare(self, path):
+    def read_mapping(self, path):
         try:
-            source, rules = mapping.read_rules(path)
-        except ValueError:
-            saved = project.load_project(path)
-            source, rules = saved.endpoint, saved.rules
+            return mapping.read_rules(path)
+        except ValueError as original:
+            try:
+                saved = project.load_project(path)
+            except ValueError:
+                kind = json_kind(path)
+                if kind in ("selection", "invalid"):
+                    raise ValueError(JSON_HINTS[kind]) from original
+                if kind == "project":
+                    raise
+                if not kind:
+                    raise ValueError("매핑 또는 연결 설정을 저장한 JSON 파일을 선택하세요.") from original
+                raise original
+            return saved.endpoint, saved.rules
+
+    def compare(self, path):
+        source, rules = self.read_mapping(path)
         note, lines = mapping_report(source, rules, self.b.frame())
         self.confirm("매핑 비교", f"{path.name} > 현재 설정의 매핑\n{note}", None, "닫기",
                      build=(lambda: self.inspect_rows(lines)) if lines else None)
@@ -1515,14 +1675,7 @@ class Panel:
 
     def import_json(self, path):
         self.guard_draft()
-        try:
-            endpoint, rules = mapping.read_rules(path)
-        except ValueError as original_error:
-            try:
-                data = project.load_project(path)
-            except ValueError:
-                raise original_error
-            endpoint, rules = data.endpoint, data.rules
+        endpoint, rules = self.read_mapping(path)
         eligible, missing, changed = match_import(endpoint, rules, self.b.frame().snapshot)
         self.review_import(path, eligible, missing, changed, 0, endpoint)
 
