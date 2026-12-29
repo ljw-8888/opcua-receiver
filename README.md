@@ -7,7 +7,7 @@ OPC UA 서버에서 태그를 골라 수신하고, 설비마다 다른 태그 �
 | 서버에 접속해 태그를 확인하고 원본값을 Excel이나 USDA로 저장 | [Windows 수신기](#windows-데스크톱-실행) · [Ubuntu 수신기](#ubuntu-데스크톱-실행) | [수신기 GUI 가이드](opcua-test/receiver-guide.md) |
 | 저장한 USDA로 매핑과 단위 변환 확인 | [Windows Translator](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.4.0/USDA-Translator.exe) | [USDA 열기와 매핑](translator/README.md) |
 | Windows에서 수신과 매핑을 함께 처리하고 Kit에서 쓸 설정 저장 | [Windows Bridge](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe) | [수신과 매핑](bridge/README.md) |
-| Omniverse에서 실시간 측정값 사용 | [Kit Bridge 0.6.3](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.3/hd.opcua.bridge-0.6.3.zip) | [설치와 연결](exts/hd.opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/hd.opcua.bridge/docs/graphics.md) |
+| Omniverse에서 실시간 측정값 사용 | [Kit Bridge 0.6.4](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.4/hd.opcua.bridge-0.6.4.zip) | [설치와 연결](exts/hd.opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/hd.opcua.bridge/docs/graphics.md) |
 
 Kit에서 직접 연결할 때는 **Kit Bridge** 하나만 설치한다. 수신기가 저장한 파일을 읽어야 할 때는 [Kit 수신기와 Translator](#수신기와-translator로-usda-파일-연동)를 사용한다.
 
@@ -82,7 +82,7 @@ Bridge는 수신한 값을 메모리에서 변환한다. 프로젝트에는 연�
 
 ### OPC UA Data Bridge로 직접 수신
 
-[Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.3/hd.opcua.bridge-0.6.3.zip)을 풀고 **Window → Extensions → 설정 → Extension Search Paths**에 압축을 푼 폴더 안의 `exts`를 추가한다. **OPC UA Data Bridge**를 켜고 **Window → OPC UA Data Bridge**를 연다.
+[Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.4/hd.opcua.bridge-0.6.4.zip)을 풀고 **Window → Extensions → 설정 → Extension Search Paths**에 압축을 푼 폴더 안의 `exts`를 추가한다. **OPC UA Data Bridge**를 켜고 **Window → OPC UA Data Bridge**를 연다.
 
 - **직접 연결 설정**에서 서버에 연결하고 **수신 태그 → 태그 매핑 → 변환 결과** 순으로 확인한다. **연결 설정 저장**을 누르면 서버 주소와 수신 목록, 매핑이 프로젝트 JSON에 저장된다.
 - **기존 설정 불러오기**에서 Windows Bridge 또는 Kit의 프로젝트 JSON을 선택한다. 인증이 필요하면 정보를 입력한다. 태그가 모두 일치하면 수신이 시작되고, 매핑된 태그가 있으면 **변환 결과**가 열린다. [Kit Bridge 사용 방법](exts/hd.opcua.bridge/docs/README.md)
@@ -220,6 +220,6 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 ## 라이선스
 
-통신 라이브러리의 소스와 라이선스는 [Windows Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.0)와 [Kit Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.3)에서 받을 수 있다. [Windows Bridge 사용 고지](licenses/bridge-asyncua-NOTICE.txt)
+통신 라이브러리의 소스와 라이선스는 [Windows Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.0)와 [Kit Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.4)에서 받을 수 있다. [Windows Bridge 사용 고지](licenses/bridge-asyncua-NOTICE.txt)
 
 수신기에 포함한 `asyncua 2.1.0`의 라이선스는 LGPL v3 이상이다. [사용 고지](licenses/asyncua-NOTICE.txt) · [LGPL v3](licenses/LGPL-3.0.txt) · [GPL v3](licenses/GPL-3.0.txt) · [글꼴 라이선스](exts/hd.opcua.receiver/data/FONT-LICENSE.txt)

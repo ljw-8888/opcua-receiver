@@ -23,7 +23,7 @@ PAGE = 48
 STYLE = {
     "Label": {"font_size": 16, "color": 0xffeeeeee},
     "Label::title": {"font_size": 21, "color": 0xfff2f2f2},
-    "Label::heading": {"font_size": 17, "color": 0xffe4d4bb},
+    "Label::heading": {"color": 0xffe4d4bb},
     "Button::entry": {"background_color": 0xff494440, "border_radius": 4, "border_width": 1,
                       "border_color": 0xff68645e},
     "Button::entry:hovered": {"background_color": 0xff685435, "border_color": 0xffdfae72},
@@ -1184,7 +1184,7 @@ class Panel:
         both = sum(len(group) == 2 for group in groups.values())
         with row():
             self.action("목록으로", self.toggle_compare, 105)
-            text(f"측정 항목 {len(groups)}개     양쪽 모두 {both}개     한쪽만 {len(groups)-both}개", name="heading")
+            text(f"측정 항목 {len(groups)}개     양쪽 모두 {both}개     한쪽만 {len(groups)-both}개", tooltip="")
         with row():
             for title in ("측정 대상", "측정 항목", "HYCONIS  실측", "HYSYS  해석"):
                 text(title, name="muted")

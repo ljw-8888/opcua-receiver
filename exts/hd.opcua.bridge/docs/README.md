@@ -8,7 +8,7 @@ Windows Bridge에서 저장한 프로젝트가 있으면 [기존 설정 불러�
 
 Python 3.12가 포함된 Windows·Linux x86-64용 Kit 앱에서 사용한다. 실행을 확인한 환경은 Ubuntu 24.04의 Kit 110.4.1이다. Windows용 Kit에서는 아직 검증하지 않았다.
 
-1. [Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.3/hd.opcua.bridge-0.6.3.zip)을 풀고 `exts/hd.opcua.bridge/config/extension.toml`이 있는지 확인한다.
+1. [Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.4/hd.opcua.bridge-0.6.4.zip)을 풀고 `exts/hd.opcua.bridge/config/extension.toml`이 있는지 확인한다.
 2. Kit에서 **Window → Extensions → 설정(톱니바퀴) → Extension Search Paths**에 방금 풀린 `exts` 폴더를 추가한다. 예를 들어 `C:\KitBridge\exts` 또는 `/home/user/KitBridge/exts`를 등록한다.
 3. **OPC UA Data Bridge**(`hd.opcua.bridge`)를 찾아 켠다. **Window → OPC UA Data Bridge**를 눌러 설정 창을 연다. 확장을 켜도 창이 자동으로 뜨지 않는다. 한글이 깨지면 확장의 **Autoload**를 켜고 Kit를 다시 시작한다.
 
