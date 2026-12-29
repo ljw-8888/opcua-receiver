@@ -119,7 +119,9 @@ class MappingReview(QDialog):
                 state = "변경" if old else "신규"
             counts[state] += 1
             if rule and not rule.excluded:
-                target, quantity = rule.output
+                target, quantity = getattr(rule, "target_text", rule.target), rule.quantity
+                if getattr(rule, "origin", ""):
+                    target = f"[{rule.origin}] {target}"
                 unit = rule.unit or ("단위 없음" if rule.unitless else "단위 미확인")
                 source = rule.input_unit or editor.snapshot.tags[key].unit
                 if source and source != unit:
@@ -247,7 +249,7 @@ class MappingReview(QDialog):
             note += "   체크하지 않은 행은 기존 매핑을 유지합니다."
         # A valid whole workbook can become ambiguous if only half of a swap is selected.
         try:
-            validate(self.snapshot.source, self.editor.rules | selected)
+            getattr(self.editor, 'validate_rules', validate)(self.snapshot.source, self.editor.rules | selected)
         except ValueError as error:
             self.apply.setEnabled(False)
             note = f"{error}   함께 변경할 행을 모두 선택하세요."

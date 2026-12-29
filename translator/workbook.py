@@ -31,6 +31,7 @@ DIVIDER = Side(style="medium", color="157258")
 V2_HEADERS = (*V1_HEADERS[:2], "원본 단위", *V1_HEADERS[3:])
 HEADERS = ("서버 경로", "태그 코드", "원본 단위", "측정 대상", "측정 항목", "출력 단위 (선택)",
            "설명 (선택)", *OLD_HEADERS[7:])
+SOURCE_HEADERS = (*HEADERS[:7], "데이터 출처", *HEADERS[8:], HEADERS[7])
 RESULT = ("측정 대상", "측정 항목", "값", "단위", "설명", "상태", "품질", "서버 경로", "원본 태그",
           "원본값", "원본 단위", "NodeId", "Namespace URI", "Endpoint", "수신 시각 (KST)")
 
@@ -45,7 +46,7 @@ def create_sheet(title, headers, widths, editing=False):
     for i, (header, width) in enumerate(zip(headers, widths), 1):
         cell = sheet.cell(1, i, header)
         header_color = "293F45"
-        if editing and 3 <= i <= 7:
+        if editing and (3 <= i <= 7 or header == "데이터 출처"):
             header_color = "11614E" if i <= 5 else "467565"
         cell.fill = PatternFill("solid", fgColor=header_color)
         cell.font = Font(name="Malgun Gothic", size=10, bold=True, color="FFFFFF")
@@ -67,7 +68,7 @@ def append(sheet, i, values, editing=False, unit_input=False):
         cell.value = value
         if isinstance(value, str):
             cell.data_type = "s"
-        editable = editing and (4 <= col <= 7 or (col == 3 and unit_input))
+        editable = editing and (4 <= col <= 7 or (col == 3 and unit_input) or (col == 8 and sheet.cell(1, 8).value == '데이터 출처'))
         color = ("E0F2E9" if i % 2 else "EBF7F1") if editable else ("F0F4F6" if i % 2 else "FAFBFC")
         cell.fill = PatternFill("solid", fgColor=color)
         wrap = col == 1 or "\n" in str(value) or (editing and col in (2, 4, 5, 7))
@@ -159,8 +160,10 @@ def original_matches(key, sample, cols, standard):
     return original(key, replace(sample, paths=tuple(paths[n] for n in names)), standard) == cols
 
 
-def template(path, snapshot, rules):
-    book, sheet = create_sheet("태그 매핑", HEADERS, (40, 21, 17, 22, 24, 23, 28, 16, 30, 39, 44, 14, 14), True)
+def template(path, snapshot, rules, *, backend=None):
+    widths = (40, 21, 17, 24, 24, 23, 28, 18, 30, 39, 44, 14, 14)
+    headers = SOURCE_HEADERS if backend else HEADERS
+    book, sheet = create_sheet("태그 매핑", headers, widths + ((16,) if backend else ()), True)
     notes = (
         "수신한 태그의 상위 경로입니다. 각 계층을 /로 구분합니다. 이름 안의 /는 %2F로 표시합니다. 같은 태그의 다른 경로는 줄을 바꿔 표시합니다.",
         "노란색은 경로와 코드가 같은 태그입니다. 셀 메모 또는 I열 NodeId와 J열 Namespace URI로 구분하세요.",
@@ -170,7 +173,17 @@ def template(path, snapshot, rules):
         "비우면 원본 단위를 유지합니다. 원본 fraction을 %로 출력하면 100을 곱합니다. 단위가 없는 항목에는 ‘단위 없음’을 입력하세요.",
         "선택 사항. 예시  분리기 입구 압력",
     )
+    if backend:
+        from openpyxl.worksheet.datavalidation import DataValidation
+        notes = (*notes, "실측은 HYCONIS, 해석은 HYSYS를 선택하세요. 출처를 구분하지 않으면 비워 둡니다.")
+        choices = DataValidation(type="list", formula1='"' + ",".join(backend.ORIGINS) + '"',
+                                 allow_blank=True, showErrorMessage=True)
+        choices.error = "목록에서 출처를 선택하세요."
+        sheet.add_data_validation(choices)
+        choices.add(f"H2:H{max(2, len(snapshot.tags) + 1)}")
     for i, text in enumerate(notes, 1):
+        if backend and i == 4:
+            text += " 여러 대상이 같은 값을 쓰면 Stream 4; Stream 5처럼 세미콜론으로 구분하세요."
         comment = Comment(text, "USDA Translator")
         comment.width, comment.height = 310, 86
         sheet.cell(1, i).comment = comment
@@ -189,9 +202,12 @@ def template(path, snapshot, rules):
             if rule.excluded:
                 fields = ("제외", "", "", rule.description)
             else:
-                fields = (rule.target, rule.quantity, "단위 없음" if rule.unitless else rule.unit, rule.description)
+                fields = (getattr(rule, "target_text", rule.target), rule.quantity, "단위 없음" if rule.unitless else rule.unit, rule.description)
         source_unit = sample.unit or (rule.input_unit if rule else "")
-        append(sheet, i, (*src[:2], source_unit, *fields, *src[3:], row_digest(src)), True, not sample.unit)
+        values = (*src[:2], source_unit, *fields, *src[3:], row_digest(src))
+        if backend:
+            values = (*values[:7], getattr(rule, "origin", ""), *values[8:], values[7])
+        append(sheet, i, values, True, not sample.unit)
         if labels[src[:2]] > 1:
             tag = sheet.cell(i, 2)
             tag.fill = PatternFill("solid", fgColor="FFE8AB")
@@ -212,7 +228,7 @@ class Review:
     rows: dict = field(default_factory=dict)
 
 
-def inspect_template(path, snapshot, rules):
+def inspect_template(path, snapshot, rules, *, backend=None):
     report = Review()
     book = load_workbook(path, read_only=True, data_only=False, keep_links=False)
     entries, issues, seen, lines = report.entries, [], set(), {}
@@ -220,8 +236,12 @@ def inspect_template(path, snapshot, rules):
         if "태그 매핑" not in book.sheetnames:
             raise ValueError("‘매핑 Excel 만들기’로 생성한 파일을 선택하세요. 측정 대상과 항목은 그 파일의 D열과 E열에 입력합니다.")
         sheet = book["태그 매핑"]
-        rows = sheet.iter_rows(max_col=len(HEADERS))
+        rows = sheet.iter_rows(max_col=len(SOURCE_HEADERS))
         header = tuple(c.value for c in next(rows, ()))
+        multi = header == SOURCE_HEADERS
+        if multi and not backend:
+            raise ValueError("출처가 포함된 매핑 Excel은 Windows Data Bridge에서 불러오세요.")
+        header = HEADERS if multi else header[:len(HEADERS)]
         legacy = header == OLD_HEADERS[:-1] + (None,)
         if header not in (HEADERS, V2_HEADERS, V1_HEADERS, OLD_HEADERS) and not legacy:
             raise ValueError("열 이름과 순서를 원래 양식대로 유지하세요.")
@@ -230,6 +250,11 @@ def inspect_template(path, snapshot, rules):
                 issues.append(f"{line}행  수식을 값으로 바꿔 주세요.")
                 continue
             cols = tuple("" if c.value is None else str(c.value) for c in cells)
+            origin = cols[7].strip().upper() if multi else ""
+            if multi:
+                cols = (*cols[:7], cols[13], *cols[8:13])
+            else:
+                cols = cols[:13]
             fields = cols[3:7]
             if not any(v.strip() for v in fields):
                 if any(cols):
@@ -264,8 +289,14 @@ def inspect_template(path, snapshot, rules):
                         entries[key] = make_exclusion(sample, desc)
                     else:
                         unitless = unit == "단위 없음"
-                        entries[key] = make_rule(sample, target, quantity, "" if unitless else unit, desc,
-                                                 unitless=unitless, input_unit=input_unit)
+                        if backend:
+                            if not multi:
+                                origin = getattr(rules.get(key), "origin", "")
+                            entries[key] = backend.make_rule(sample, target, quantity, "" if unitless else unit,
+                                                              desc, unitless=unitless, input_unit=input_unit, origin=origin)
+                        else:
+                            entries[key] = make_rule(sample, target, quantity, "" if unitless else unit, desc,
+                                                     unitless=unitless, input_unit=input_unit)
                     # Older JSON can include historical metadata that isn't editable in Excel.
                     previous = rules.get(key)
                     if previous and previous.reference and replace(previous, reference=()) == entries[key]:
@@ -290,7 +321,7 @@ def inspect_template(path, snapshot, rules):
         raise TemplateErrors(issues)
     if not seen:
         raise ValueError("D열에 측정 대상, E열에 측정 항목을 입력한 뒤 다시 불러오세요.")
-    validate(snapshot.source, rules | entries)
+    (backend.validate if backend else validate)(snapshot.source, rules | entries)
     return report
 
 
@@ -302,13 +333,24 @@ def read_template(path, snapshot, rules):
     return report.entries
 
 
-def export_results(path, snapshot, rules, rows):
-    book, sheet = create_sheet("변환 결과", RESULT, (20, 24, 16, 13, 28, 22, 17, 52, 23, 16, 13, 35, 37, 48, 32))
-    for i, (key, m) in enumerate(rows.items(), 2):
+def export_results(path, snapshot, rules, rows, *, backend=None):
+    widths = (20, 24, 16, 13, 28, 22, 17, 52, 23, 16, 13, 35, 37, 48, 32)
+    headers = RESULT
+    items = rows.items()
+    if backend:
+        headers, widths = (*headers, "데이터 출처"), (*widths, 18)
+        expanded = backend.expand(rows.values(), rules, snapshot.source)
+        items = (((snapshot.source, m.namespace_uri, m.identifier), m) for m in expanded)
+    book, sheet = create_sheet("변환 결과", headers, widths)
+    count = 0
+    for i, (key, m) in enumerate(items, 2):
+        count += 1
         s = snapshot.tags[key]
         rule = rules.get(key)
-        append(sheet, i, (m.target, m.quantity if m.target else "", m.value, "단위 없음" if rule and rule.unitless else m.unit,
+        values = (m.target, m.quantity if m.target else "", m.value, "단위 없음" if rule and rule.unitless else m.unit,
                           rule.description if rule else "",
                           m.status, s.quality, s.path_text, s.server_name or s.display_name, s.value,
-                          s.unit or (rule.input_unit if rule else ""), key[2], key[1], key[0], korea_time(s.received_at)))
+                          s.unit or (rule.input_unit if rule else ""), key[2], key[1], key[0], korea_time(s.received_at))
+        append(sheet, i, (*values, getattr(m, "origin", "")) if backend else values)
     finish(book, sheet, path)
+    return count

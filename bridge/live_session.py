@@ -18,7 +18,7 @@ else:
     from bridge_engine import capture, memory_snapshot
     from clock_sync import ServerClock, Timing, publish_time
     from subscription_info import SubscriptionCapture
-    from hd_usda_translator.measurements import translate
+    from source_rules import translate, expand
     from receiver import Receiver, address_key, validate_endpoint, validate_security
     from tag_files import browse_selection, check_selection
 
@@ -32,6 +32,7 @@ class Frame:
     converted: dict
     error: str = ""
     timings: dict = field(default_factory=dict)
+    outputs: tuple = ()
 
 
 def complete_branch(catalog, node):
@@ -175,6 +176,8 @@ class LiveReceiver(Receiver):
             snapshot = memory_snapshot(self.url, self.state, capture(self, self.overrides))
             status = "Live" if self.state == "Connected" else self.state
             measurements = translate(snapshot, status, self.rules)
+            outputs = (measurements if __package__ == 'hd_opcua_bridge.core'
+                       else expand(measurements, self.rules, snapshot.source))
             stamp = datetime.now(timezone.utc)
             ready = time.perf_counter()
             # Keep each tag's own conversion time when only a different tag changed.
@@ -197,7 +200,7 @@ class LiveReceiver(Receiver):
                 else:
                     converted[key] = stamp
             self.frame = Frame(self.selection, self.rules, snapshot, measurements,
-                               self.samples.copy(), converted, timings=timings)
+                               self.samples.copy(), converted, timings=timings, outputs=outputs)
         except Exception as exc:
             logging.exception("Bridge conversion failed")
             self.frame = Frame(self.selection, self.rules, None, (), self.samples.copy(), {},

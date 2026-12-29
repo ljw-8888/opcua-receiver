@@ -163,6 +163,15 @@ def preview(snapshot, status, rules):
 
 
 class Translator(QWidget):
+    # Bridge can qualify the same measurement by its data origin.
+    mapping_backend = None
+    validate_rules = staticmethod(validate)
+    read_mapping = staticmethod(read_rules)
+    save_mapping = staticmethod(save_rules)
+
+    def create_rule(self, *args, **kwargs):
+        return make_rule(*args, **kwargs)
+
     def __init__(self, *, file_input=True):
         super().__init__()
         self.setWindowTitle("USDA Translator")
@@ -302,6 +311,7 @@ class Translator(QWidget):
         body = QVBoxLayout(right)
         body.setContentsMargins(0, 0, 0, 0)
         toolbar = QHBoxLayout()
+        self.search_bar = toolbar
         self.search = entry("서버 경로, 태그, NodeId, 측정 대상 또는 항목 검색")
         self.search.setClearButtonEnabled(True)
         toolbar.addWidget(self.search, 1)
@@ -773,6 +783,17 @@ class Translator(QWidget):
                 order = (*order[:2], 7, *order[2:-1])
                 widths = (*widths[:7], 110, widths[8], *widths[9:])
                 compact = (*compact[:7], 104, compact[8], *compact[9:])
+        if self.mapping_backend:
+            key += "_origin"
+            if not self.mode:
+                # Keep names and mappings readable. The full address is in the details panel.
+                order = (1, 0, 7, 4, 5, 6, 3, 8, 2) + ((9,) if self.show_uri else ())
+                widths = (220, 184, 170, 110, 160, 150, 90, 110, 96, *widths[9:])
+                compact = (155, 166, 140, 98, 143, 134, 82, 104, 90, *compact[9:])
+            headers.append("데이터 출처")
+            widths, weights, compact = (*widths, 120), (*weights, 1), (*compact, 104)
+            pos = 0 if self.mode else 2
+            order = (*order[:pos], len(widths) - 1, *order[pos:])
         self.columns.configure(key, widths, weights, order, compact)
         self.table.setHeaderLabels(headers)
     def rebuild(self):
@@ -873,11 +894,19 @@ class Translator(QWidget):
                 values = (location(s), code, key[2], self.precision.display(s.value), m.target,
                           m.quantity if m.target else "", output_unit, state if m.status in ISSUES else category,
                           s.unit or (rule.input_unit if rule else "") or "미제공")
+            if self.mapping_backend:
+                col = 0 if self.mode else 4
+                values = (*values[:col], getattr(rule, "target_text", values[col]), *values[col+1:])
             if self.show_uri:
                 values += (key[1],)
+            if self.mapping_backend:
+                values += (getattr(rule, "origin", "") or "—",)
             for col, text in enumerate(values):
-                if item.text(col) != text:
-                    item.setText(col, text)
+                shown = text
+                if col == (0 if self.mode else 4) and getattr(rule, "extra_targets", ()):
+                    shown = f"{rule.target} 외 {len(rule.extra_targets)}개"
+                if item.text(col) != shown:
+                    item.setText(col, shown)
                 raw = m.value if self.mode else s.value
                 tooltip = (str(raw) if col == (2 if self.mode else 3) and raw is not None else text) + "\n" + info
                 if item.toolTip(col) != tooltip:
@@ -905,6 +934,9 @@ class Translator(QWidget):
                              f"제외 {totals['제외']:,}    확인 필요 {totals['확인 필요']:,}    오류 {totals['매핑 오류']:,}")
         self.summary.setStyleSheet("color:#983310" if totals["매핑 오류"] else "")
 
+    def matches_origin(self, key):
+        return True
+
     def filter_rows(self, *_):
         if not self.snapshot:
             return
@@ -918,11 +950,11 @@ class Translator(QWidget):
         for key, item in self.items.items():
             m, s = self.rows[key], self.snapshot.tags[key]
             same_status = (self.receiving.get(key) if category in RECEIVE_FILTERS else self.category(key))
-            show = key in visible
+            show = key in visible and self.matches_origin(key)
             if show and words:
                 rule = self.rules.get(key)
                 text = " ".join((key[2], s.display_name, s.browse_name, s.server_name,
-                                 m.target, m.quantity, rule.description if rule else "")).casefold()
+                                 getattr(rule, "target_text", m.target), getattr(rule, "origin", ""), m.quantity, rule.description if rule else "")).casefold()
                 other = [word for word in words if not contains_word(text, word)
                          and (word.isdecimal() or word not in key[1].casefold())]
                 if other:
@@ -1017,13 +1049,14 @@ class Translator(QWidget):
             sample, rule = self.snapshot.tags[key], self.rules.get(key)
             m = self.rows[key]
             if rule:
-                values = (rule.target, rule.quantity, rule.unit, rule.description)
+                values = (getattr(rule, "target_text", rule.target), rule.quantity, rule.unit, rule.description)
                 self.unitless.setChecked(rule.unitless and not sample.unit.strip())
             self.input_unit.setText(sample.unit or (rule.input_unit if rule else ""))
             if m.status == "Mapping changed":
                 self.message("경로, 자료형 또는 단위가 바뀌었습니다. 원본 정보를 확인한 뒤 다시 적용하세요.", True)
         for field, value in zip(self.inputs, values):
             field.setText(value)
+        self.inputs[0].setCursorPosition(0)
         self.controls()
 
     def keyPressEvent(self, event):
@@ -1077,12 +1110,12 @@ class Translator(QWidget):
             source = "" if unitless else self.input_unit.text().strip()
             if not source and unit and not unitless:
                 raise ValueError("원본 단위를 먼저 입력하세요. 같은 단위로 표시할 때는 출력 단위를 비웁니다.")
-            rule = make_rule(self.snapshot.tags[key], target, quantity, "" if unitless else unit, desc,
+            rule = self.create_rule(self.snapshot.tags[key], target, quantity, "" if unitless else unit, desc,
                              unitless=unitless, input_unit=source)
-            if any(k != key and (m.target, m.quantity) == rule.output for k, m in self.rows.items()):
+            if not self.mapping_backend and any(k != key and (m.target, m.quantity) == rule.output for k, m in self.rows.items()):
                 raise ValueError(f"{rule.target} / {rule.quantity}에 이미 연결한 태그가 있습니다.")
             updated = self.rules | {key: rule}
-            validate(self.snapshot.source, updated)
+            self.validate_rules(self.snapshot.source, updated)
         except ValueError as exc:
             self.message(exc, True)
             return
@@ -1157,7 +1190,7 @@ class Translator(QWidget):
 
     def write_json(self, path, backup=False):
         try:
-            save_rules(path, self.source, self.rules, originals=self.original_tags())
+            self.save_mapping(path, self.source, self.rules, originals=self.original_tags())
         except Exception as exc:
             self.message(f"매핑을 저장하지 못했습니다. {exc}", True)
             return
@@ -1228,7 +1261,7 @@ class Translator(QWidget):
         if not name or not self.snapshot:
             return
         try:
-            endpoint, rules = read_rules(name)
+            endpoint, rules = self.read_mapping(name)
             cross = endpoint != self.snapshot.source
             updated, missing, changed = {}, [], []
             for (_, uri, node), rule in rules.items():
@@ -1244,7 +1277,7 @@ class Translator(QWidget):
                 if not updated:
                     raise ValueError("서버 주소가 다르고 대조할 수 있는 태그가 없습니다. 현재 매핑을 유지합니다.")
                 updated = self.rules | updated
-                validate(self.snapshot.source, updated)
+                self.validate_rules(self.snapshot.source, updated)
             else:
                 updated = rules
         except Exception as exc:
@@ -1285,18 +1318,21 @@ class Translator(QWidget):
             return
         try:
             if mapping:
-                template(path, snapshot, rules)
+                template(path, snapshot, rules, backend=self.mapping_backend)
             else:
                 if paused:
                     rows = {k: replace(m, status="Paused") if m.status == "Live" else m for k, m in rows.items()}
-                export_results(path, snapshot, rules, rows)
+                count = export_results(path, snapshot, rules, rows, backend=self.mapping_backend)
         except Exception as exc:
             self.message(f"Excel 파일을 저장하지 못했습니다. {exc}", True)
             return
         if mapping:
-            self.message(f"전체 {len(snapshot.tags):,}개 저장 · {path.name}   |   C열 원본 단위, D열 측정 대상, E열 측정 항목을 채운 뒤 ‘매핑 Excel 불러오기’를 누르세요.")
+            if self.mapping_backend:
+                self.message(f"{path.name} 저장 · 원본 단위와 측정 대상·항목을 채우고, 출처를 구분할 때는 H열에서 선택하세요.")
+            else:
+                self.message(f"전체 {len(snapshot.tags):,}개 저장 · {path.name}   |   C열 원본 단위, D열 측정 대상, E열 측정 항목을 채운 뒤 ‘매핑 Excel 불러오기’를 누르세요.")
         else:
-            self.message(f"{path.name} 저장 완료 · {len(rows):,}개")
+            self.message(f"{path.name} 저장 완료 · {count:,}개")
 
     def import_excel(self):
         if not self.ready():
@@ -1305,7 +1341,7 @@ class Translator(QWidget):
         if not name or not self.snapshot:
             return
         try:
-            report = inspect_template(name, self.snapshot, self.rules)
+            report = inspect_template(name, self.snapshot, self.rules, backend=self.mapping_backend)
         except Exception as exc:
             self.message(str(exc).splitlines()[0], True)
             box = QMessageBox(self)
@@ -1341,7 +1377,7 @@ class Translator(QWidget):
             return
         updated = self.rules | entries
         try:
-            validate(self.snapshot.source, updated)
+            self.validate_rules(self.snapshot.source, updated)
             self.check_import(entries, updated)
         except ValueError as exc:
             self.message(str(exc), True)

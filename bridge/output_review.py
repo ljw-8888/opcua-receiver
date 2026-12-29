@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHeaderView, QHBoxLayout, QLineEdit, QPushButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
-from hd_usda_translator.mapping import read_rules
+from source_rules import read_rules
 from mapping_review import MappingReview, text
 from project import load_project
 from mapping_diff import by_output, describe, output_changes, summary

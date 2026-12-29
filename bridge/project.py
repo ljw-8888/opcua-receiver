@@ -10,7 +10,7 @@ if __package__ == "hd_opcua_bridge.core":
     from .tag_files import selection_data, load_selection
     from .receiver import address_key, validate_endpoint, SECURITY_MODES
 else:
-    from hd_usda_translator.mapping import save_rules, read_rules
+    from source_rules import save_rules, read_rules
     from tag_files import selection_data, load_selection
     from receiver import address_key, validate_endpoint, SECURITY_MODES
 

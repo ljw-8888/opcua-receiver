@@ -1,5 +1,6 @@
 """Compare output identities independently of the UI."""
 from collections import Counter
+from dataclasses import replace
 
 
 def display_unit(rule):
@@ -10,9 +11,8 @@ def display_unit(rule):
 
 def output_changes(before, after):
     """A rename is certain only when the original address is unchanged."""
-    old = {k: r for k, r in before.items() if not r.excluded}
-    new = {k: r for k, r in after.items() if not r.excluded}
-    left, right = by_output(old), by_output(new)
+    old, new = flattened(before), flattened(after)
+    left, right = ({r.output: k for k, r in group.items()} for group in (old, new))
     rows = []
     for name, k in left.items():
         if name in right:
@@ -40,8 +40,24 @@ def summary(rows):
 
 
 def describe(rule):
-    return f"{rule.target} / {rule.quantity}  [{display_unit(rule)}]" if rule else "—"
+    origin = getattr(rule, "origin", "")
+    prefix = f"[{origin}] " if origin else ""
+    return f"{prefix}{rule.target} / {rule.quantity}  [{display_unit(rule)}]" if rule else "—"
 
 
 def by_output(rules):
-    return {r.output: addr for addr, r in rules.items() if not r.excluded}
+    return {r.output: addr for (addr, _), r in flattened(rules).items()}
+
+
+def flattened(rules):
+    rows = {}
+    for addr, rule in rules.items():
+        if rule.excluded:
+            continue
+        extra = getattr(rule, "extra_targets", ())
+        if extra:
+            for target in (rule.target, *extra):
+                rows[addr, target] = replace(rule, target=target, extra_targets=())
+        else:
+            rows[addr, ""] = rule
+    return rows

@@ -20,6 +20,9 @@ from live_session import BridgeReceiver
 from subscription_view import SubscriptionView
 import receiver_gui as rx
 import gui as tr
+from PySide6.QtWidgets import QComboBox
+import source_rules as mapping
+from source_view import SourceView
 from project import capture_project, load_project, write_project
 from output_review import ExcelReview, compare_file, describe, output_changes, summary
 
@@ -53,6 +56,67 @@ class LiveEditor(tr.Translator):
     """Reuse the editor and its exact mapping/review/export logic without a file watcher."""
     changed = Signal()
     review_dialog = ExcelReview
+
+    mapping_backend = mapping
+    validate_rules = staticmethod(mapping.validate)
+    read_mapping = staticmethod(mapping.read_rules)
+    save_mapping = staticmethod(mapping.save_rules)
+
+    def create_rule(self, *args, **kwargs):
+        return mapping.make_rule(*args, origin=self.origin_box.currentData(), **kwargs)
+
+    def check_import(self, entries, updated):
+        # validate_rules has checked every (origin, target, quantity), including shared tags.
+        pass
+
+    def matches_origin(self, key):
+        if not hasattr(self, "origin_filter"):
+            return True
+        name = self.origin_filter.currentData()
+        return name is None or name == getattr(self.rules.get(key), "origin", "")
+
+    @staticmethod
+    def describe(rule):
+        text = tr.Translator.describe(rule)
+        if isinstance(rule, mapping.SourceRule):
+            text = text.replace(rule.target, rule.target_text, 1)
+            if rule.origin:
+                text = f"[{rule.origin}] {text}"
+        return text
+
+    def show_sources(self):
+        if self.source_view is None:
+            self.source_view = SourceView(self)
+            self.source_view.destroyed.connect(self.view_closed)
+        self.update_sources()
+        self.source_view.show()
+        self.source_view.raise_()
+
+    def view_closed(self):
+        self.source_view = None
+
+    def update_sources(self):
+        sourced = any(getattr(r, "origin", "") for r in self.rules.values())
+        self.origin_filter.setVisible(sourced)
+        self.origin_filter.setEnabled(not self.form_dirty)
+        if not sourced:
+            self.origin_filter.setCurrentIndex(0)
+        self.source_button.setVisible(sourced and bool(self.mode))
+        if self.source_view:
+            if not sourced or not self.snapshot or not self.mode:
+                self.source_view.close()
+            else:
+                expanded = mapping.expand(self.rows.values(), self.rules, self.snapshot.source)
+                self.source_view.render(expanded, self.precision.display, tr.LIVE)
+
+    def set_mode(self, index):
+        super().set_mode(index)
+        if hasattr(self, "origin_filter"):
+            self.update_sources()
+
+    def focus_issue(self, title):
+        self.origin_filter.setCurrentIndex(0)
+        super().focus_issue(title)
 
     def __init__(self, receiver):
         self.receiver = receiver
@@ -94,6 +158,31 @@ class LiveEditor(tr.Translator):
         self.timing.setWordWrap(True)
         self.timing.hide()
         self.layout().addWidget(self.timing)
+        self.source_view = None
+        self.output_count = tr.label("", "state")
+        self.mapping_toolbar.insertWidget(1, self.output_count)
+        self.source_button = tr.button("실측 · 해석 비교", self.show_sources)
+        self.source_button.setToolTip("전체 매핑에서 측정 대상과 측정 항목이 같은 두 출처의 최신값을 나란히 봅니다.")
+        self.mapping_toolbar.insertWidget(self.mapping_toolbar.indexOf(self.result_button), self.source_button)
+        self.origin_box = QComboBox()
+        self.origin_filter = QComboBox()
+        self.origin_filter.addItem("전체 출처", None)
+        for box in (self.origin_box, self.origin_filter):
+            box.addItem("출처 미지정", "")
+            box.addItem("HYCONIS  실측", "HYCONIS")
+            box.addItem("HYSYS  해석", "HYSYS")
+            box.setAccessibleName("데이터 출처" if box is self.origin_box else "출처 필터")
+        self.search_bar.insertWidget(self.search_bar.indexOf(self.filter), self.origin_filter)
+        self.origin_filter.currentIndexChanged.connect(self.filter_rows)
+        self.origin_box.activated.connect(self.mark_edited)
+        origin_row = QHBoxLayout()
+        origin_row.addWidget(QLabel("데이터 출처"))
+        origin_row.addWidget(self.origin_box)
+        origin_row.addSpacing(12)
+        origin_row.addWidget(tr.label("같은 값을 여러 대상에 적용하려면 측정 대상에 Stream 4; Stream 5처럼 입력하세요.", "muted"))
+        origin_row.addStretch()
+        self.editor.layout().addLayout(origin_row, 0, 0, 1, 8)
+        self.update_sources()
         self.controls()
 
     def save_current(self):
@@ -120,6 +209,10 @@ class LiveEditor(tr.Translator):
                 part = f'<a style="color:{color}" href="{name}">{part}</a>'
             parts.append(part)
         self.summary.setText("&nbsp;&nbsp;&nbsp;".join(parts))
+        count = sum(1 + len(getattr(rule, "extra_targets", ())) for key, rule in self.rules.items()
+                    if key in self.rows and self.category(key) == "매핑 완료")
+        self.output_count.setText(f"매핑 완료 {totals['매핑 완료']:,}개 태그  →  결과 {count:,}개"
+                                  if count > totals["매핑 완료"] else "")
 
     def filter_rows(self, *_):
         super().filter_rows()
@@ -138,11 +231,22 @@ class LiveEditor(tr.Translator):
             labels = " · ".join(f"{title} {n}개" for title, n in hidden.items())
             self.more.setText(f"{labels} 보기")
 
+    def rebuild(self):
+        draft = self.origin_box.currentIndex() if self.form_dirty else None
+        super().rebuild()
+        if draft is not None and self.form_dirty:
+            self.origin_box.setCurrentIndex(draft)
+
     def edit_values(self):
-        return tuple(w.text() for w in [*self.inputs, self.input_unit]) + (self.unitless.isChecked(),)
+        return tuple(w.text() for w in [*self.inputs, self.input_unit]) + (
+            self.unitless.isChecked(), self.origin_box.currentData() if hasattr(self, 'origin_box') else '')
 
     def edit_row(self):
         super().edit_row()
+        if hasattr(self, "origin_box"):
+            origin = getattr(self.rules.get(self.current), "origin", "")
+            self.origin_box.setCurrentIndex(self.origin_box.findData(origin))
+        self.inputs[0].setToolTip(getattr(self.rules.get(self.current), "target_text", self.inputs[0].text()))
         self.edit_baseline = self.edit_values()
 
     def mark_edited(self, *_):
@@ -157,7 +261,7 @@ class LiveEditor(tr.Translator):
         self.holding = True
         self.frame = None
         stopped = replace(self.snapshot, connection="Stopped", publishing=False)
-        self.refresh(stopped, tr.translate(stopped, "Stopped", self.rules))
+        self.refresh(stopped, mapping.translate(stopped, "Stopped", self.rules))
         self.message("수신을 중지했습니다. 입력 중인 매핑을 적용하거나 입력을 취소하세요.")
 
     def controls(self):
@@ -165,6 +269,8 @@ class LiveEditor(tr.Translator):
         selected = self.current is not None and self.current in self.rows
         self.original.setVisible(selected)
         self.editor.setVisible(selected and not self.mode)
+        if hasattr(self, "origin_filter"):
+            self.origin_filter.setEnabled(not self.form_dirty)
         if hasattr(self, "compare"):
             self.compare.setVisible(not self.mode)
             self.compare.setEnabled(bool(self.rows and not self.form_dirty))
@@ -227,7 +333,10 @@ class LiveEditor(tr.Translator):
         # Edits and undo/redo take effect even if the server value stays constant.
         if measurements is None:
             self.receiver.remap(self.rules)
+            status = "Live" if snapshot.connection == "Connected" else snapshot.connection
+            measurements = mapping.translate(snapshot, status, self.rules)
         super().refresh(snapshot, measurements)
+        self.update_sources()
         self.table.show()
         stamp = tr.korea_time(snapshot.published_at)[11:19]
         label = "수신 중지 · 마지막 수신값" if self.holding else (
@@ -248,6 +357,10 @@ class LiveEditor(tr.Translator):
         if keep_mapping:
             self.original_tags()
         self.reset_file()
+        self.output_count.clear()
+        self.origin_filter.setCurrentIndex(0)
+        if self.source_view:
+            self.source_view.close()
         if not keep_mapping:
             self.project_label = ""
             self.project_rules = None
@@ -529,9 +642,13 @@ class Bridge(rx.TagPanel):
         self.next_status = 0
         self.update_controls()
 
-    def get_latest_measurements(self):
+    def get_latest_measurements(self, origin=None):
+        """Latest in-memory outputs. An absent origin never falls back to another."""
+        if origin is not None and origin not in ("", *mapping.ORIGINS):
+            raise ValueError("데이터 출처를 확인하세요.")
         frame = self.receiver.frame
-        return frame.measurements if frame else ()
+        rows = frame.outputs if frame else ()
+        return rows if origin is None else tuple(m for m in rows if getattr(m, "origin", "") == origin)
 
     def save_diagnostics(self, path):
         frame = self.receiver.frame
