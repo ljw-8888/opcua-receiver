@@ -127,7 +127,6 @@ class Panel:
         self.draw_times = {}
         self.list_scroll = None
         self.scroll_restore = None
-        self.result_tool = None
 
     def latest(self):
         return self.b.latest()
@@ -283,8 +282,6 @@ class Panel:
                     self.info("보안 및 인증 정보를 입력한 후 연결하세요.")
 
     def configure(self):
-        if self.result_tool:
-            self.result_tool.stop()
         self.focus = self.frozen = self.draft = None
         self.scope, self.descend, self.expanded = ROOT_NODE, False, {ROOT_NODE}
         self.page = self.tab = 0
@@ -376,8 +373,6 @@ class Panel:
             self.confirm("수신할 태그 목록 확인", message, apply, "목록에 추가")
 
     async def disconnect(self):
-        if self.result_tool:
-            self.result_tool.stop()
         await self.b.disconnect()
         self.tab = self.page = 0
         self.focus = self.frozen = self.draft = None
@@ -395,8 +390,6 @@ class Panel:
         self.info("변환 결과에서 값과 단위를 확인하세요." if self.b.rules else "태그를 선택하거나 매핑 Excel을 불러오세요.")
 
     def stop(self):
-        if self.result_tool:
-            self.result_tool.stop()
         if self.has_draft():
             self.tab = 2
             self.frozen = self.b.rx.frame or self.drawn
@@ -494,8 +487,6 @@ class Panel:
                         self.fallback = ui.Label("???", style={"color": 0})
                 path = b.project_path.name if b.project_path else "새 프로젝트"
                 text(path + ("   ·   변경됨" if self.dirty() else ""), tooltip=b.project_path or path)
-                if self.result_tool:
-                    self.result_tool.build_header()
                 self.banner = text(reception_banner(b), 200)
                 if busy:
                     button("작업 취소", lambda: self.task.cancel(), 104)
@@ -808,16 +799,13 @@ class Panel:
                     text("해당하는 태그가 없습니다. 전체 목록에서 매핑 상태를 확인하세요.")
             if self.tab == 2 and self.focus and self.focus in data and self.draft is not None:
                 self.edit_fields()
-            if self.tab == 3 and self.result_tool:
-                self.result_tool.build_result(data.get(self.focus) if self.focus in items else None)
             if self.focus and (self.focus in items or (self.tab == 2 and self.focus in data)):
                 self.detail = text("")
                 self.timing = text("", name="muted")
+            elif self.tab == 2:
+                text("원본 태그를 선택하고 측정 대상과 항목을 입력하세요.", name="muted")
             else:
-                if self.tab == 2:
-                    text("원본 태그를 선택하고 측정 대상과 항목을 입력하세요.", name="muted")
-                elif not self.result_tool:
-                    text("측정 대상을 선택하면 원본 태그와 수신 시각이 표시됩니다.", name="muted")
+                text("측정 대상을 선택하면 원본 태그와 수신 시각이 표시됩니다.", name="muted")
         self.refresh(frame)
 
     def unfilter(self):
@@ -1121,8 +1109,6 @@ class Panel:
 
     def dispose(self):
         self.closed = True
-        if self.result_tool:
-            self.result_tool.stop()
         if self.picker:
             self.picker.hide()
             self.picker = None

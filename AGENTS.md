@@ -4,7 +4,7 @@
 
 > OPC UA 서버에서 태그를 골라 압력·온도 같은 값을 받는 수신기입니다. Windows에서는 Data Bridge로 수신과 매핑을 한 번에 처리합니다. 원본 Excel이나 USDA가 필요하면 Windows·Ubuntu 수신기를 사용합니다. Omniverse에서는 Kit Bridge가 수신과 변환을 담당합니다. 같은 Kit 앱의 그래픽 확장에서 함수를 호출해 측정값을 받습니다. USDA 파일을 사용할 때는 Kit 수신기와 Translator를 함께 실행합니다.
 
-시험 서버와 수신기, Translator, 값을 보여주는 예제 배지까지 구현돼 있다. 설비별 화면에서 압력을 어디에 표시할지, 값에 따라 배관 색이나 입자 속도를 어떻게 바꿀지는 그래픽팀이 정한다.
+Bridge에서는 **변환 결과**에서 측정값을 확인한다. 설비별 화면에서 압력을 어디에 표시할지, 값에 따라 배관 색이나 입자 속도를 어떻게 바꿀지는 그래픽팀이 정한다.
 
 첫 소개 뒤에는 아래 두 질문을 제안한다.
 
@@ -32,19 +32,17 @@
 | Excel과 USDA 중 무엇을 선택해? | Excel은 선택한 태그의 최신값을 시트에서 대조할 때 쓴다. 기본 저장 주기는 5초다. 원본을 Excel에서 열어 저장이 지연되면 닫고 **Excel 저장값 보기**를 이용한다. Translator와 연동할 때는 데스크톱에서 **USDA (.usda)**, Kit에서 **USD (.usda)**를 고른다. 기본은 1초이며, 기존 폴더에 `telemetry.usda`처럼 파일명까지 지정한다. [저장 방법](opcua-test/receiver-guide.md) |
 | Windows에서 태그를 매핑하려면? | **USDA 열기**로 수신 파일을 연다. **태그 매핑**에서 원본 경로와 NodeId를 확인하고 측정 대상·측정 항목·출력 단위를 지정한다. **매핑 적용**을 누르면 **변환 결과**에서 값과 단위를 확인할 수 있다. 행을 선택하면 하단에 원본 수신값이 보인다. **전체 상태**를 고르면 제외·미매핑 태그도 보인다. [매핑 가이드](translator/README.md) |
 | 매핑을 저장할 때는 어떤 파일을 써? | **JSON 저장**은 Windows와 Kit에서 다시 불러올 설정이다. **매핑 Excel 만들기**로 수신 태그를 내보내고 측정 대상·항목·단위를 직접 입력한다. **매핑 Excel 불러오기**에서 반영할 행만 체크하고 **매핑 적용**을 누른다. **변환 결과 내보내기 (Excel)**은 그 시점의 값을 확인할 때 쓴다. 수신기의 태그 목록 JSON과 Translator의 매핑 JSON은 용도가 다르다. |
-| Kit에서 Windows 프로젝트를 어떻게 열어? | [Kit Bridge](exts/hd.opcua.bridge/docs/README.md)를 켠다. **Window → OPC UA Data Bridge → 프로젝트 열기**에서 Windows 프로젝트 JSON을 고르면 서버 주소가 표시된다. **연결 → 목록에 추가 → 수신 시작** 후 **변환 결과**에서 확인한다. 서버 주소가 달라지면 새 프로젝트에서 현재 서버의 태그를 다시 대조한다. Ubuntu Kit에서 직접 만든 프로젝트의 복원과 뷰포트 표시를 확인했다. |
+| Kit에서 Windows 프로젝트를 어떻게 열어? | [Kit Bridge](exts/hd.opcua.bridge/docs/README.md)를 켠다. **Window → OPC UA Data Bridge → 프로젝트 열기**에서 Windows 프로젝트 JSON을 고르면 서버 주소가 표시된다. **연결 → 목록에 추가 → 수신 시작** 후 **변환 결과**에서 측정 대상, 항목, 값과 단위를 확인한다. 서버 주소가 달라지면 새 프로젝트에서 현재 서버의 태그를 다시 대조한다. |
 | USDA를 쓰는 Kit에는 어떤 폴더를 등록해? | 수신기와 Translator를 함께 쓰려면 저장소를 복제한다. 같은 PC의 Kit 앱에서 **Window → Extensions → 톱니바퀴 → Extension Search Paths**에 저장소의 `exts` 폴더를 추가한다. `hd.opcua.receiver`와 `hd.usda.translator`를 켜면 **Window**에 **OPC UA Settings**와 **Live USDA Translator**가 보인다. [경로 예와 설치 순서](README.md#omniverse-kit에서-시작하기) |
 | 지금 서버 없이도 확인할 수 있어? | Translator의 **Open USDA...**로 [저장된 예제](exts/hd.usda.translator/docs/examples/telemetry.usda)를 열고 **Load JSON...**에서 [예제 매핑](exts/hd.usda.translator/docs/examples/telemetry-mapping.json)을 고른다. 수신을 끝낸 파일이라 배지의 `Stopped`가 정상이다. **View source**로 1번 배관의 저장된 압력 `4.575 barG`를 본다. 실시간 시험에서는 수신기가 계속 갱신 중인 파일을 연다. [Translator 조작 가이드](exts/hd.usda.translator/docs/README.md) |
 
-예를 들어 이제 막 연결했다면 “압력 하나만 골라 Excel에 저장하려면?”으로 이어간다. 배지에서 압력을 확인했다면 “같은 값을 우리 배관 옆에 띄우려면?”이 다음 질문이다.
+예를 들어 수신기를 연결했다면 “압력 하나만 골라 Excel에 저장하려면?”으로 이어간다. Bridge에서 압력을 확인했다면 “같은 값을 우리 배관 옆에 띄우려면?”이 다음 질문이다.
 
 ## 그래픽 확장에서 값을 가져오는 방법을 물으면
 
-Kit Bridge 연동은 [기존 설비 화면에 연결하는 코드](exts/hd.opcua.bridge/docs/graphics.md)를 먼저 읽는다. 배포할 그래픽 확장에는 `hd.opcua.bridge`만 의존성으로 넣는다. 개발용 확장 `hd.opcua.bridge.example`과 테스트 창, 코드 복사 기능은 배포 대상에서 뺀다. Bridge의 내부 창이나 `_owner`에 접근할 필요가 없다.
+Kit Bridge 연동은 [기존 설비 화면에 연결하는 코드](exts/hd.opcua.bridge/docs/graphics.md)를 먼저 읽는다. 설비 화면은 그래픽 확장에서 구성한다. Bridge의 공개 함수로 측정값과 수신 상태를 확인한다.
 
 구현 요청을 받으면 기존 라벨의 생성 위치와 화면이 닫히는 시점을 확인한다. Bridge **변환 결과**에 나온 대상과 항목을 기존 위젯에 연결한다. 예제의 배관 번호나 측정 항목을 고정하지 않는다. 한 주기에 전체 목록을 한 번 읽고 순서와 관계없이 각 항목을 갱신한다. 값 0, 행 누락, 중복, 통신 단절과 복구, 창을 다시 열었을 때 갱신 작업이 중복되지 않는지 확인한다. 연동 설명만 요청했다면 직접 PC를 조작한다고 가정하지 말고 반환 객체 한 행과 여러 라벨을 갱신하는 코드를 함께 보여 준다.
-
-개발 중에만 [뷰포트 테스트](exts/hd.opcua.bridge.example/docs/README.md)를 안내한다. 예제 확장을 켜고 **변환 결과 → 측정 대상 선택 → 뷰포트 테스트**를 누르면 해당 값과 단위, 시각이 보인다. **테스트 종료** 후 수신은 계속된다. 이 메뉴가 없어도 본체에서 측정값을 조회할 수 있다.
 
 Kit Bridge를 쓰는 경우 [Bridge 연동 예제](exts/hd.opcua.bridge/docs/README.md#그래픽-확장에서-읽기)를 기준으로 설명한다. 그래픽 확장의 의존성은 `hd.opcua.bridge`, 함수는 `from hd_opcua_bridge import get_latest_measurements`다. Bridge가 구독과 변환을 담당하므로 프로젝트를 열고 수신을 시작하면 된다. 아래의 대상·항목을 이용한 화면 연결 방식은 두 경로가 같다. USDA를 사용하는 경우에는 아래 Translator의 모듈명과 파일 절차를 따른다.
 

@@ -4,9 +4,9 @@ Windows Bridge에서 저장한 프로젝트를 열면 같은 수신 목록과 �
 
 ## 설치
 
-Python 3.12를 내장한 Windows 또는 Linux x86-64용 GUI Kit 앱을 대상으로 한다. Ubuntu 24.04의 Kit 110.4.1에서 서버 연결, 태그 수신, 매핑과 뷰포트 표시를 확인했다. Windows용 Kit는 실행 확인 전이다.
+Python 3.12를 내장한 Windows 또는 Linux x86-64용 GUI Kit 앱을 대상으로 한다. Ubuntu 24.04의 Kit 110.4.1에서 서버 연결, 태그 수신, 매핑과 측정값 조회를 확인했다. Windows용 Kit는 실행 확인 전이다.
 
-1. `hd.opcua.bridge-0.2.0.zip`을 로컬 폴더에 푼다. `exts/hd.opcua.bridge/config/extension.toml`이 보이면 된다. 배포할 때는 이 ZIP 하나만 사용한다.
+1. `hd.opcua.bridge-0.2.1.zip`을 로컬 폴더에 푼다. `exts/hd.opcua.bridge/config/extension.toml`이 보이면 된다.
 2. Kit에서 **Window → Extensions → 설정(톱니바퀴) → Extension Search Paths**에 방금 풀린 `exts` 폴더를 추가한다. 예를 들어 `C:\KitBridge\exts` 또는 `/home/user/KitBridge/exts`를 등록한다.
 3. **OPC UA Data Bridge**(`hd.opcua.bridge`)를 찾아 켠다. **Window → OPC UA Data Bridge**에서 창을 다시 열 수 있다. 한글이 깨지면 확장의 **Autoload**를 켜고 Kit를 다시 시작한다.
 
@@ -87,12 +87,12 @@ def refresh(labels):
 
 숫자 0은 유효하다. `value`가 `None`이면 상태를 표시한다. 수신 중지 후에는 빈 튜플이 오므로 이전 숫자를 화면에 남기지 않는다. 연결이 끊기면 재연결 중인 태그의 값은 무효 처리한다.
 
-Bridge는 새 데이터가 들어올 때마다 변환한다. 그래픽 확장은 화면에 필요한 주기로 전체 목록을 읽는다. 뷰포트 테스트와 코드 복사 기능은 개발용 확장에만 있다.
+Bridge는 새 데이터가 들어올 때마다 변환한다. 그래픽 확장은 화면에 필요한 주기로 전체 목록을 읽는다.
 
 `get_reception_state()`는 전체 구독 상태를 알려 준다. 수신 중에는 `Live`, 수신 전과 중지 후에는 `Stopped`, 첫 결과를 기다릴 때는 `Waiting`이다. 통신 상태에 따라 `Reconnecting`, `Disconnected`, `Connecting`이 올 수 있다. 각 태그의 품질과 매핑 상태는 해당 행의 `quality`와 `status`로 확인한다.
 
 ## 배포본 만들기
 
-저장소 루트에서 Python 3.12로 `python kit-tools/package_bridge.py`를 실행하면 `dist/kit-bridge`에 본체 ZIP이 생긴다. 개발용 뷰포트도 시험할 때만 `--with-example`을 붙인다. 이 경우 예제는 별도 ZIP으로 생성된다.
+저장소 루트에서 Python 3.12로 `python kit-tools/package_bridge.py`를 실행하면 `dist/kit-bridge`에 배포용 ZIP이 생긴다.
 
 통신 라이브러리를 교체할 때는 Linux x86-64의 Python 3.12에서 `kit-tools`의 요구 버전을 확인하고 `python kit-tools/package_extension.py --rebuild-bundles --wheelhouse <wheel 폴더>`로 번들을 만든 뒤 Bridge를 다시 패키징한다. 라이선스는 ZIP의 `licenses`와 `data/FONT-LICENSE.txt`에 있다.

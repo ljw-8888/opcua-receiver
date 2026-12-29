@@ -55,26 +55,18 @@ class BridgeChecks(unittest.TestCase):
         self.assertIn("신규 1    변경 1    동일 0", import_summary(kinds, {a, b}))
         self.assertIn("선택 0개", import_summary(kinds, set()))
 
-    def test_tutorial_uses_literal_field_names(self):
-        field = ("Stream 1'\\{2}", 'A"\nB')
-        from runpy import run_path
-        snippet = ROOT / "exts/hd.opcua.bridge.example/hd_opcua_bridge_example/snippet.py"
-        code = run_path(str(snippet))["kit_example"]((field,))
-        compile(code, "kit-tutorial", "exec")
-        self.assertIn(repr(field), code)
-
     def test_guide_refresh_handles_missing_zero_and_duplicates(self):
         from unittest.mock import patch
-        from runpy import run_path
         guide = (ROOT / "exts/hd.opcua.bridge/docs/graphics.md").read_text(encoding="utf8")
-        sample = ROOT / "kit-tools/graphics_labels.py"
-        self.assertIn(sample.read_text(encoding="utf8").split("\n", 1)[1].strip(), guide)
+        snippets = [block.split("```", 1)[0] for block in guide.split("```python\n")[1:]]
+        code, = (block for block in snippets if "def refresh(labels):" in block)
+        scope = {}
         calls, rows = [], []
         def read():
             calls.append(1)
             return tuple(rows)
         with patch.object(api, "get_latest_measurements", read):
-            scope = run_path(str(sample))
+            exec(compile(code, "graphics.md", "exec"), scope)
         labels = {("Stream 1", "Pressure"): SimpleNamespace(text="old")}
         label = next(iter(labels.values()))
         pressure = SimpleNamespace(target="Stream 1", quantity="Pressure", value=0, unit="barG", status="Live")

@@ -118,8 +118,6 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 같은 Kit 앱의 그래픽 확장은 `hd_opcua_bridge.get_latest_measurements()`로 전체 측정값을 한 번에 받는다. **변환 결과**의 측정 대상과 측정 항목을 화면에 연결한다. 예를 들어 `("Stream 1", "Pressure")`에 해당하는 행에서 `m.value`와 `m.unit`을 읽으면 해당 배관의 압력과 단위를 표시할 수 있다. [여러 항목을 기존 화면에 연결하는 코드](exts/hd.opcua.bridge/docs/graphics.md)
 
-그래픽 확장에는 [라벨 갱신 예제](kit-tools/graphics_labels.py)를 참고해 기존 화면의 라벨을 연결한다. 배포할 때는 `hd.opcua.bridge`만 사용한다. 개발 중에 값을 뷰포트에 띄워 확인할 때만 [Bridge Measurement Example](exts/hd.opcua.bridge.example/docs/README.md)을 별도로 켠다. **변환 결과**에서 행을 고르고 **뷰포트 테스트**를 눌러야 표시된다.
-
 Kit에서 수신을 시작한 뒤 Script Editor에서 [측정값 확인 스크립트](kit-tools/check_running_bridge.py)를 실행하면 5초간 태그 수와 상태별 개수가 표시된다. Bridge 창을 숨긴 상태에서도 확인할 수 있다.
 
 ### 수신기와 Translator로 USDA 파일 연동
