@@ -161,6 +161,21 @@ async def browse_selection(receiver, records, progress=None):
             if (identity := (catalog.info[key]["namespace_uri"], catalog.info[key]["identifier"])) in requested}
 
 
+def selection_changes(saved, tag):
+    """Return the saved and current fields that prevent restoring this address."""
+    changes = []
+    for field in ("browse_name", "server_unit", "data_type"):
+        if saved[field] != tag.get(field, ""):
+            changes.append((field, saved[field], tag.get(field, "")))
+    if saved["unit_override"] and tag.get("server_unit") and saved["unit_override"] != tag["server_unit"]:
+        changes.append(("unit_override", saved["unit_override"], tag["server_unit"]))
+    routes = _routes(tag)
+    for route in saved["routes"]:
+        if route not in routes:
+            changes.append(("routes", route, routes))
+    return changes
+
+
 async def check_selection(receiver, records, registered=None):
     """Check discovered nodes or locally registered addresses on the current server."""
     client = receiver.client
@@ -192,11 +207,7 @@ async def check_selection(receiver, records, registered=None):
             missing.append(saved["node_id"])
             continue
         tag = known[key]
-        routes = _routes(tag)
-        if (any(route not in routes for route in saved["routes"])
-                or (saved["unit_override"] and tag.get("server_unit")
-                    and saved["unit_override"] != tag["server_unit"])
-                or any(saved[f] != tag.get(f, "") for f in ("browse_name", "server_unit", "data_type"))):
+        if selection_changes(saved, tag):
             changed.append(saved["node_id"])
             continue
         valid.add(key)

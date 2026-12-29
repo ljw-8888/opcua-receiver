@@ -334,13 +334,22 @@ def read_template(path, snapshot, rules):
 
 
 def export_results(path, snapshot, rules, rows, *, backend=None):
+    if backend:
+        return export_outputs(path, snapshot, rules, backend.expand(rows.values(), rules, snapshot.source))
+    return _write_results(path, snapshot, rules, rows.items(), False)
+
+
+def export_outputs(path, snapshot, rules, outputs):
+    """Write the exact ordered Bridge readings selected by the caller, including shared targets."""
+    items = (((snapshot.source, m.namespace_uri, m.identifier), m) for m in outputs)
+    return _write_results(path, snapshot, rules, items, True)
+
+
+def _write_results(path, snapshot, rules, items, include_origin):
     widths = (20, 24, 16, 13, 28, 22, 17, 52, 23, 16, 13, 35, 37, 48, 32)
     headers = RESULT
-    items = rows.items()
-    if backend:
+    if include_origin:
         headers, widths = (*headers, "데이터 출처"), (*widths, 18)
-        expanded = backend.expand(rows.values(), rules, snapshot.source)
-        items = (((snapshot.source, m.namespace_uri, m.identifier), m) for m in expanded)
     book, sheet = create_sheet("변환 결과", headers, widths)
     count = 0
     for i, (key, m) in enumerate(items, 2):
@@ -351,6 +360,6 @@ def export_results(path, snapshot, rules, rows, *, backend=None):
                           rule.description if rule else "",
                           m.status, s.quality, s.path_text, s.server_name or s.display_name, s.value,
                           s.unit or (rule.input_unit if rule else ""), key[2], key[1], key[0], korea_time(s.received_at))
-        append(sheet, i, (*values, getattr(m, "origin", "")) if backend else values)
+        append(sheet, i, (*values, getattr(m, "origin", "")) if include_origin else values)
     finish(book, sheet, path)
     return count

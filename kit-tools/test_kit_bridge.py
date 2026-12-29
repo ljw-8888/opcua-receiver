@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT / "exts/hd.opcua.bridge"))
 sys.path.append(str(ROOT / "bridge"))
 
 import hd_opcua_bridge as api
-from hd_opcua_bridge.controller import Bridge, category, parent_label, search_rows, compare_sources
-from hd_opcua_bridge.integration import change_kind, import_summary, match_import
+from hd_opcua_bridge.controller import Bridge, category, parent_label, search_rows, compare_sources, by_key, review_detail
+from hd_opcua_bridge.integration import change_kind, import_summary, match_import, mapping_report, rule_usage
 from hd_opcua_bridge.core.telemetry import Segment
 from hd_opcua_bridge.core.bridge_engine import memory_snapshot
 from hd_opcua_bridge.core.live_session import Frame
@@ -34,6 +34,76 @@ def mapped(snapshot, fn):
 
 
 class BridgeChecks(unittest.TestCase):
+    def test_shared_sensor_filter_and_export_match_api(self):
+        from openpyxl import load_workbook
+        snap = memory_snapshot(URL, "Connected", [tag(0), tag(1), tag(2)])
+        a, b, c = snap.tags
+        rules = {a: sources.make_rule(snap.tags[a], "Stream 4; Stream 5; Stream 6; Stream 7", "Mass Flow",
+                                      "kg/hr", origin="HYCONIS"),
+                 b: sources.make_rule(snap.tags[b], "Stream 7", "Mass Flow", "kg/hr", origin="HYSYS")}
+        rows = sources.translate(snap, "Live", rules)
+        frame = Frame(None, rules, snap, rows, {}, {}, outputs=sources.expand(rows, rules, URL))
+        data = by_key(frame, outputs=True)
+        self.assertEqual(tuple(data.values()), frame.outputs)
+        self.assertEqual(len(data), 6)
+        self.assertEqual(search_rows(frame, "Stream 7", origin="HYCONIS")[0], [a])
+        keys, counts, _ = search_rows(frame, "Stream 7 Mass Flow", origin="HYCONIS", outputs=True)
+        self.assertEqual(keys, [(*a, "Stream 7")])
+        self.assertEqual(counts["매핑 완료"], 4)
+        self.assertEqual(len(compare_sources(frame, "Stream 7")["Stream 7", "Mass Flow"]), 2)
+        self.assertEqual(search_rows(frame, state="미매핑", outputs=True)[0], [(*c, "")])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "filtered.xlsx"
+            self.assertEqual(workbook.export_outputs(path, snap, rules, [data[k] for k in keys]), 1)
+            book = load_workbook(path, read_only=True)
+            try:
+                header, item = book.active.values
+                self.assertEqual(item[:3], ("Stream 7", "Mass Flow", 0))
+                self.assertEqual(item[-1], "HYCONIS")
+                self.assertEqual(item[11], a[2])
+            finally:
+                book.close()
+
+    def test_saved_rules_and_subscription_are_independent(self):
+        snap = memory_snapshot(URL, "Connected", [tag(1), tag(2)])
+        rules = mapped(snap, make_rule)
+        a, b = rules
+        partial = memory_snapshot(URL, "Connected", [tag(1)])
+        frame = Frame(None, rules, partial, (), {}, {})
+        self.assertIn("미사용 1개", rule_usage(rules, {address_key(*a[1:])}))
+        note, lines = mapping_report(URL, rules, frame)
+        self.assertIn("변경 없음", note)
+        self.assertIn("미사용 규칙 1개", note)
+        self.assertNotIn("누락", note)
+        alt = "opc.tcp://another.example:4840"
+        other = {(alt, *k[1:]): v for k, v in rules.items()}
+        note, lines = mapping_report(alt, other, frame)
+        self.assertIn("서버 주소 다름", note)
+        self.assertIn("변경 없음", note)
+        self.assertTrue(all(k[0] == alt for k in other))
+        note, lines = mapping_report(URL, {(URL, "urn:changed", "s=new"): rules[a], b: rules[b]}, frame)
+        self.assertIn("원본 변경 1개", note)
+        self.assertTrue(any("Namespace URI" in line and "urn:changed" in line for line in lines))
+        self.assertTrue(any("NodeId" in line and "s=new" in line for line in lines))
+        note, _ = mapping_report(URL, {a: replace(rules[a], signature="other"), b: rules[b]}, frame)
+        self.assertIn("원본 정보 변경 1개", note)
+
+    def test_review_shows_changes_against_server(self):
+        saved = dict(browse_name="A", server_unit="kPa", unit_override="", data_type="Double",
+                     namespace_uri="urn:test", node_id="i=14", routes=[])
+        current = dict(saved, server_unit="Pa", data_type="Float", browse_name="B")
+        lines = review_detail(saved, current)
+        for name, before, after in (("서버 단위", "kPa", "Pa"), ("자료형", "Double", "Float"), ("태그명", "A", "B")):
+            self.assertTrue(any(name in line and before in line and after in line for line in lines))
+        self.assertIn("미조회", review_detail(saved, None)[0])
+        prior = [["urn:test", "s=old", "urn:test", "Area"], ["urn:test", "i=14", "urn:test", "A"]]
+        current = dict(saved, paths=[[dict(namespace_uri="urn:test", identifier="s=new", browse_uri="urn:test",
+                                          browse_name="Area"),
+                                    dict(namespace_uri="urn:test", identifier="i=14", browse_uri="urn:test",
+                                         browse_name="A")]])
+        lines = review_detail(dict(saved, routes=[prior]), current)
+        self.assertTrue(any("s=old" in line and "s=new" in line for line in lines))
+
     def test_one_sensor_many_targets_and_independent_sources(self):
         from unittest.mock import patch
         snap = memory_snapshot(URL, "Connected", [tag(0), tag(1), tag(2)])
@@ -267,6 +337,28 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.b.has_current_mapping)
         self.b.rules[first] = replace(rules[first], excluded=True)
         self.assertFalse(self.b.has_current_mapping)
+
+    async def test_hold_keeps_namespaces_separate_and_releases_after_review(self):
+        from unittest.mock import AsyncMock, patch
+        b = self.b
+        raw = dict(node_id="i=4", routes=[], browse_name="A1", server_unit="", data_type="Double",
+                   alias="", unit_override="")
+        b.records = {address_key(ns, "i=4"): dict(raw, namespace_uri=ns) for ns in ("urn:left", "urn:right")}
+        a, other = b.records
+        b.chosen = {a, other}
+        tag = dict(b.records[a], identifier=a, data_type="Boolean")
+        client = SimpleNamespace(client=object(), selected=set(), state="Connected", tags=[tag])
+        client.verify = AsyncMock(return_value=(set(), (set(), {}, ["i=4"], ["i=4"])))
+        with patch.object(b, "rx", client):
+            await b.review(b.records)
+            self.assertFalse(b.chosen)
+            self.assertIn("Boolean", b.held_details[a][1])
+            self.assertIn("미조회", b.held_details[other][0])
+            b.choose([a], True)
+            self.assertEqual(set(b.unresolved), {other})
+            self.assertEqual(set(b.held_details), {other})
+        b.reset()
+        self.assertFalse(b.held_details)
 
     async def test_partial_review_does_not_silently_drop_unavailable_tags(self):
         b = self.b

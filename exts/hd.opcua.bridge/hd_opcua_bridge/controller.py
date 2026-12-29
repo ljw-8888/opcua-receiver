@@ -30,9 +30,12 @@ def category(m):
     return "매핑 완료" if m.target else "미매핑"
 
 
-def by_key(frame):
+def by_key(frame, *, outputs=False):
     if not frame or not frame.snapshot:
         return {}
+    if outputs:
+        # The address also keeps unmapped and excluded rows distinct.
+        return {(frame.snapshot.source, m.namespace_uri, m.identifier, m.target): m for m in frame.outputs}
     return {(frame.snapshot.source, m.namespace_uri, m.identifier): m for m in frame.measurements}
 
 
@@ -48,23 +51,24 @@ def parent_label(sample, words=""):
     return max(parents, key=lambda p: sum(contains_word(p.casefold(), t) for t in tokens), default="")
 
 
-def search_rows(frame, words="", state="", scope=None, origin=None):
+def search_rows(frame, words="", state="", scope=None, origin=None, *, outputs=False):
     result, totals, hidden = [], Counter(), 0
-    for key, m in by_key(frame).items():
-        sample = frame.snapshot.tags[key]
+    tokens = search_words(words)
+    for key, m in by_key(frame, outputs=outputs).items():
+        address = key[:3]
+        sample = frame.snapshot.tags[address]
         if origin is not None and getattr(m, "origin", "") != origin:
             continue
         group = category(m)
         totals[group] += 1
-        if scope is not None and key not in scope:
+        if scope is not None and address not in scope:
             continue
-        desc = frame.rules.get(key)
-        targets = (m.target, *getattr(desc, "extra_targets", ()))
+        desc = frame.rules.get(address)
+        targets = (m.target,) if outputs else (m.target, *getattr(desc, "extra_targets", ()))
         text = " ".join((sample.path_text, sample.display_name, sample.browse_name, sample.server_name,
                          key[1], key[2], *targets, getattr(m, "origin", ""), m.quantity, m.unit, desc.description if desc else "")).casefold()
         # Keep a number attached to its label. "Stream 1" must not match
         # Stream 10 just because a parent folder happens to be called "층1".
-        tokens = search_words(words)
         fields = " ".join((*targets, m.quantity)).casefold().split()
         adjacent = ((a, b) for a, b in zip(tokens, tokens[1:]) if b.isdecimal() and a in fields)
         if any((a, b) not in zip(fields, fields[1:]) for a, b in adjacent):
@@ -80,22 +84,45 @@ def search_rows(frame, words="", state="", scope=None, origin=None):
 
 def compare_sources(frame, words=""):
     """Use one frame. A shared sensor contributes one row per mapped target."""
-    tokens = search_words(words)
     groups = {}
+    matched = None
+    if words:
+        rows = by_key(frame, outputs=True)
+        matched = {(rows[k].target, rows[k].quantity) for k in search_rows(frame, words, outputs=True)[0]}
     for m in frame.outputs:
         if not m.origin or not m.target:
             continue
         key = m.target, m.quantity
-        if tokens:
-            name = " ".join(key).casefold()
-            if not all(contains_word(name, token) for token in tokens):
-                continue
-            fields = name.split()
-            if any((a, b) not in zip(fields, fields[1:]) for a, b in zip(tokens, tokens[1:])
-                   if b.isdecimal() and a in fields):
-                continue
+        if matched is not None and key not in matched:
+            continue
         groups.setdefault(key, {})[m.origin] = m
     return groups
+
+
+def review_detail(record, tag):
+    def path(route):
+        return " › ".join(part[3] or part[1] for part in route)
+    route = next(iter(record["routes"]), [])
+    label = f"{path(route) or record['browse_name']}    {record['node_id']}    {record['namespace_uri']}"
+    if record.get("metadata_pending") and not record["data_type"] and not record["server_unit"] and tag and tag.get("data_type"):
+        record = dict(record, data_type=tag["data_type"], server_unit=tag.get("server_unit", ""))
+    changes = tag_files.selection_changes(record, tag) if tag else []
+    if not changes:
+        return [f"미조회    {label}"]
+    lines = [f"원본 변경    {label}"]
+    names = {"browse_name": "태그명", "server_unit": "서버 단위", "data_type": "자료형", "unit_override": "지정 단위"}
+    for field, old, new in changes:
+        if field == "routes":
+            paths = " / ".join(map(path, new)) or "없음"
+            lines.append(f"    서버 경로    {path(old)}   >   {paths}")
+            for route in new:
+                if path(route) == path(old):
+                    for a, b in zip(old, route):
+                        if a != b:
+                            lines.append(f"    경로 식별자    {'  '.join(a)}   >   {'  '.join(b)}")
+        else:
+            lines.append(f"    {names[field]}    {old or '없음'}   >   {new or '없음'}")
+    return lines
 
 
 class Bridge:
@@ -107,6 +134,8 @@ class Bridge:
         self.project_path = None
         self.records = {}
         self.unresolved = {}
+        self.review_details = {}
+        self.held_details = {}
         self._baseline = None
         self.chosen = set()
         self.overrides = {}
@@ -201,6 +230,7 @@ class Bridge:
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.unresolved.clear()
+        self.held_details.clear()
         self.chosen.clear()
         self.registered.clear()
         self.overrides.clear()
@@ -214,6 +244,7 @@ class Bridge:
         self.needs_review = False
         self.pending = None
         self.unresolved.clear()
+        self.held_details.clear()
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.baseline()
@@ -246,6 +277,7 @@ class Bridge:
                         for r in data.selection["tags"]}
         if not keep_missing:
             self.unresolved.clear()
+            self.held_details.clear()
         self.project_path = Path(path)
         self.saved_originals = data.originals
         self.baseline()
@@ -324,9 +356,13 @@ class Bridge:
             raise ValueError("연결 후 수신을 중지한 상태에서 목록을 대조하세요.")
         failed, (keys, overrides, missing, changed) = await self.rx.verify(records, self.registered, self.report)
         self.pending = (self.rx.client, keys, overrides)
+        tags = self.tags
+        self.review_details = {k: review_detail(r, tags.get(k)) for k, r in records.items() if k not in keys}
         if records is self.records:
             # Keep the saved source metadata even when a partial review is dismissed.
-            self.unresolved = {k: v for k, v in records.items() if k not in keys and k not in self.chosen}
+            self.unresolved = {k: v for k, v in records.items() if k not in keys}
+            self.held_details = self.review_details.copy()
+            self.chosen.difference_update(self.unresolved)
         return len(keys), missing, changed, failed
 
     def approve(self):
@@ -347,6 +383,7 @@ class Bridge:
             self.chosen.update(keys)
             for key in keys:
                 self.unresolved.pop(key, None)
+                self.held_details.pop(key, None)
         else:
             self.chosen.difference_update(keys)
 
