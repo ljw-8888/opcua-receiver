@@ -353,7 +353,11 @@ class ConnectionScreen(unittest.IsolatedAsyncioTestCase):
         p.small = True
         self.assertIn("수신값", p.headings())
         self.assertNotIn("시각 (KST)", p.headings())
+        p.narrow = True
+        self.assertEqual(p.headings(), ("태그", "서버 경로", "수신값", "단위", "품질"))
+        self.assertGreaterEqual(p.tag_width("수신값"), 100)
         p.b.rx.selected = set()
+        self.assertIn("NodeId", p.headings())
 
     async def test_legacy_preferences_only_restore_the_shortcut(self):
         p = self.panel

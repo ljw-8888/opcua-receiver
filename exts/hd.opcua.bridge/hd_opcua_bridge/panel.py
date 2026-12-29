@@ -1445,6 +1445,10 @@ class Panel:
     def tag_width(self, title):
         if title == "서버 경로":
             return ui.Fraction(1.4 if self.b.active else 1.8)
+        if title == "수신값":
+            return 106
+        if title == "시각 (KST)":
+            return 98
         if title == "단위":
             return 59 if self.small else 72
         if title == "품질":
@@ -1455,7 +1459,8 @@ class Panel:
         if self.tab == 1:
             if not self.b.active:
                 return ("태그", "서버 경로", "NodeId", "단위")
-            return ("태그", "서버 경로", "NodeId", "수신값", "단위", "품질") + (() if self.small else ("시각 (KST)",))
+            address = () if self.narrow else ("NodeId",)
+            return ("태그", "서버 경로") + address + ("수신값", "단위", "품질") + (() if self.small else ("시각 (KST)",))
         if self.tab == 2:
             return ("원본 태그", "서버 경로", "출처", "매핑 상태", "측정 대상", "측정 항목", "출력 단위") + (
                 ("NodeId",) if self.wide else ()) + (() if self.small else ("원본값", "원본 단위"))
@@ -1479,7 +1484,9 @@ class Panel:
                 if not t:
                     continue
                 alias = self.b.overrides.get(t["identifier"], {}).get("metric")
-                values = (alias or t.get("browse_name") or t["metric"], path_label(t, query=self.query[1]), key[2])
+                values = (alias or t.get("browse_name") or t["metric"], path_label(t, query=self.query[1]))
+                if not (self.b.active and self.narrow):
+                    values += (key[2],)
                 if self.b.active:
                     values += (number(sample.value) if sample else "", sample.unit if sample else t.get("unit", ""),
                                (sample.quality if sample.state == "Current" else label(sample.state)) if sample else "", stamp)
