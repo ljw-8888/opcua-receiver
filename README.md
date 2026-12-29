@@ -114,7 +114,10 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 ### OPC UA Data Bridge로 직접 수신
 
-**Window → Extensions**에서 저장소의 `exts` 폴더를 검색 경로에 추가하고 **OPC UA Data Bridge**를 켠다. Windows 프로젝트가 있으면 **프로젝트 열기 → 연결 → 목록에 추가 → 수신 시작** 순으로 진행한다. **변환 결과**에서 측정 대상·항목·값·단위를 확인한다.
+**Window → Extensions**에서 저장소의 `exts` 폴더를 검색 경로에 추가하고 **OPC UA Data Bridge**를 켠다. **Window → OPC UA Data Bridge**에서 설정 창을 연다.
+
+- **직접 연결 설정**에서 서버에 연결하고 **수신 태그 → 태그 매핑 → 변환 결과** 순으로 확인한다. **연결 설정 저장**을 누르면 서버 주소와 수신 목록, 매핑이 프로젝트 JSON에 저장된다.
+- **기존 설정 불러오기**에서 Windows Bridge 또는 Kit의 프로젝트 JSON을 선택한다. 인증이 필요하면 정보를 입력한다. 태그가 모두 일치하면 수신이 시작되고, 매핑된 태그가 있으면 **변환 결과**가 열린다. [Kit Bridge 사용 방법](exts/hd.opcua.bridge/docs/README.md)
 
 같은 Kit 앱의 그래픽 확장은 `hd_opcua_bridge.get_latest_measurements()`로 전체 측정값을 한 번에 받는다. **변환 결과**의 측정 대상과 측정 항목을 화면에 연결한다. 예를 들어 `("Stream 1", "Pressure")`에 해당하는 행에서 `m.value`와 `m.unit`을 읽으면 해당 배관의 압력과 단위를 표시할 수 있다. [여러 항목을 기존 화면에 연결하는 코드](exts/hd.opcua.bridge/docs/graphics.md)
 

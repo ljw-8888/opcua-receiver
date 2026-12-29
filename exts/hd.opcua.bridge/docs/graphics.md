@@ -2,6 +2,19 @@
 
 그래픽 확장과 `hd.opcua.bridge`를 **같은 Kit 앱**에서 실행한다. 서버 연결과 태그 변환은 Bridge가 담당한다. 그래픽 확장은 Bridge가 메모리에 보관한 최근 측정값을 읽어 기존 화면에 표시한다.
 
+## 기존 화면에서 설정 창 열기
+
+그래픽 확장에서 Bridge를 의존성에 추가한 뒤, 기존 도구 모음의 버튼에 `show_settings`를 연결한다.
+
+```python
+import omni.ui as ui
+from hd_opcua_bridge import show_settings
+
+ui.Button("OPC UA 연동", clicked_fn=show_settings)
+```
+
+처음 열면 **직접 연결 설정**과 **기존 설정 불러오기**가 보인다. 창을 닫아도 수신은 계속된다. 수신 중에 다시 열면 현재 매핑에 따라 **변환 결과**나 **태그 매핑**으로 돌아간다.
+
 ## 화면에 연결할 이름 찾기
 
 1. [Bridge 사용 방법](README.md)에 따라 수신을 시작한다. **변환 결과**에서 **매핑 완료** 행의 측정 대상·측정 항목·값·단위를 확인한다.

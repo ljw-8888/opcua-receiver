@@ -83,6 +83,7 @@ class Bridge:
         self.mode, self.auth = "None", "Anonymous"
         self.project_path = None
         self.records = {}
+        self.unresolved = {}
         self._baseline = None
         self.chosen = set()
         self.overrides = {}
@@ -168,26 +169,39 @@ class Bridge:
         self.rules, self.saved_originals = {}, {}
         self.needs_review = False
         self.pending = None
+        self.unresolved.clear()
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.baseline()
 
-    def export_project(self):
+    @property
+    def has_current_mapping(self):
+        return any(source == self.endpoint and tag_files.address_key(uri, node) in self.chosen
+                   and not rule.excluded for (source, uri, node), rule in self.rules.items())
+
+    def export_project(self, keep_missing=True):
         validate_endpoint(self.endpoint)
         if self.needs_review:
-            selection = dict(version=1, endpoint=self.endpoint, tags=list(self.records.values()))
+            selection = dict(version=1, endpoint=self.endpoint,
+                             tags=[r for key, r in self.records.items() if keep_missing or key not in self.unresolved])
             return project.Project(self.endpoint, self.mode, self.auth, selection,
                                    self.rules.copy(), self.saved_originals.copy())
         tags = [t for t in self.rx.tags if t["identifier"] in self.chosen]
         if len(tags) != len(self.chosen):
             raise ValueError("선택한 태그를 다시 조회하세요.")
         data = project.capture_project(self.endpoint, self.mode, self.auth, tags, self.overrides, self.rules)
+        if keep_missing:
+            data.selection["tags"].extend(row for key, row in self.unresolved.items() if key not in self.chosen)
         data.originals = self.saved_originals | data.originals
         return data
 
-    def save(self, path):
-        data = self.export_project()
+    def save(self, path, keep_missing=True):
+        data = self.export_project(keep_missing)
         project.write_project(path, data)
+        self.records = {tag_files.address_key(r["namespace_uri"], r["node_id"]): r
+                        for r in data.selection["tags"]}
+        if not keep_missing:
+            self.unresolved.clear()
         self.project_path = Path(path)
         self.saved_originals = data.originals
         self.baseline()
@@ -259,6 +273,9 @@ class Bridge:
             raise ValueError("연결 후 수신을 중지한 상태에서 목록을 대조하세요.")
         failed, (keys, overrides, missing, changed) = await self.rx.verify(records, self.registered, self.report)
         self.pending = (self.rx.client, keys, overrides)
+        if records is self.records:
+            # Keep the saved source metadata even when a partial review is dismissed.
+            self.unresolved = {k: v for k, v in records.items() if k not in keys and k not in self.chosen}
         return len(keys), missing, changed, failed
 
     def approve(self):
@@ -277,6 +294,8 @@ class Bridge:
         self.needs_review = False
         if on:
             self.chosen.update(keys)
+            for key in keys:
+                self.unresolved.pop(key, None)
         else:
             self.chosen.difference_update(keys)
 

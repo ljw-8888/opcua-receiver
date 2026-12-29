@@ -41,7 +41,6 @@ class Extension(omni.ext.IExt):
         self.menu = [MenuItemDescription(name=TITLE, onclick_fn=show_settings)]
         add_menu_items(self.menu, "Window")
         ui.Workspace.set_show_window_fn(TITLE, self._visible)
-        self.panel.show()
         self.runner = asyncio.ensure_future(_refresh(self.panel))
         self.panel.invoke(self.panel.boot)
 

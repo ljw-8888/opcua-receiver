@@ -173,6 +173,37 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         b.save(self.path)
         self.assertFalse(load_project(self.path).choices())
 
+    async def test_results_require_a_mapping_for_a_selected_address(self):
+        snapshot = memory_snapshot(URL, "Connected", [tag(1), tag(2)])
+        rules = mapped(snapshot, make_rule)
+        first, other = rules
+        self.assertEqual(first[2], other[2])
+        self.b.rules = {first: rules[first]}
+        self.b.chosen = {address_key(*other[1:])}
+        self.assertFalse(self.b.has_current_mapping)
+        self.b.chosen.add(address_key(*first[1:]))
+        self.assertTrue(self.b.has_current_mapping)
+        self.b.rules[first] = replace(rules[first], excluded=True)
+        self.assertFalse(self.b.has_current_mapping)
+
+    async def test_partial_review_does_not_silently_drop_unavailable_tags(self):
+        b = self.b
+        raw = dict(namespace_uri="urn:example", node_id="i=4", routes=[], browse_name="A1",
+                   server_unit="", data_type="Double", alias="", unit_override="")
+        key = address_key("urn:example", "i=4")
+        b.records = {key: raw}
+        b.needs_review = True
+        b.unresolved = b.records.copy()
+        b.save(self.path)
+        self.assertEqual(len(load_project(self.path).choices()), 1)
+        b.needs_review = False
+        b.save(self.path)
+        self.assertEqual(len(load_project(self.path).choices()), 1)
+        b.save(self.path, keep_missing=False)
+        self.assertFalse(load_project(self.path).choices())
+        self.assertFalse(b.unresolved)
+        self.assertFalse(b.dirty)
+
     async def test_credentials_not_persisted(self):
         self.b.mode, self.b.auth = "Basic256Sha256 / SignAndEncrypt", "Username / Password"
         self.b.save(self.path)
