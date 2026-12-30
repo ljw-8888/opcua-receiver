@@ -1,5 +1,7 @@
 # OPC UA Data Bridge · Kit
 
+**[Kit Bridge 화면 따라 하기](https://github.com/ljw-8888/opcua-receiver/blob/main/docs/kit-bridge.md)** · 직접 태그를 추가하고 매핑하는 방법과 저장한 프로젝트로 바로 수신하는 방법을 각각 설명한다.
+
 **OPC UA Data Bridge**에서 태그를 수신하고 측정 대상과 항목을 지정하면 **변환 결과**에 값과 단위가 표시된다. 같은 Kit 앱에서 실행 중인 그래픽 확장은 `get_latest_measurements()`로 이 값을 읽는다.
 
 Windows Bridge에서 저장한 프로젝트가 있으면 [기존 설정 불러오기](#저장한-설정으로-수신하기)로 시작한다.

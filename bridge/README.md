@@ -1,5 +1,7 @@
 # OPC UA Data Bridge · Windows
 
+**[Windows Bridge 화면 따라 하기](../docs/windows-bridge.md)** · 서버에서 태그 고르기부터 압력 매핑, Excel 작성, 실측·해석 비교, 프로젝트 저장까지 순서대로 확인한다.
+
 [OPCUA-Data-Bridge.exe](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe)를 실행한다. 서버에서 태그를 받아 측정 대상과 항목을 지정하면 **변환 결과**에 최신값이 표시된다. 별도 수신기와 변환기를 설치할 필요가 없다.
 
 ## 수신과 매핑

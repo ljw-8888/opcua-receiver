@@ -4,8 +4,10 @@ OPC UA 서버에서 태그를 받아 `Stream 1 / Pressure`처럼 설비와 측�
 
 | 사용 환경 | 프로그램 | 사용 방법 |
 |---|---|---|
-| Windows에서 서버 연결, 태그 수신, 매핑과 변환 결과 확인 | [Windows Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe) | [Windows 사용 가이드](bridge/README.md) |
-| Omniverse에서 실시간 측정값을 받아 설비 화면에 표시 | [Kit Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.7.0/opcua.bridge-0.7.0.zip) | [Kit 설치와 연결](exts/opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/opcua.bridge/docs/graphics.md) |
+| Windows에서 서버 연결, 태그 수신, 매핑과 변환 결과 확인 | [Windows Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe) | [Windows 화면 따라 하기](docs/windows-bridge.md) · [기능 안내](bridge/README.md) |
+| Omniverse에서 실시간 측정값을 받아 설비 화면에 표시 | [Kit Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.7.0/opcua.bridge-0.7.0.zip) | [Kit 화면 따라 하기](docs/kit-bridge.md) · [설치와 기능](exts/opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/opcua.bridge/docs/graphics.md) |
+
+두 프로그램 모두 서버에서 태그를 골라 수신 목록에 추가하고 직접 매핑할 수 있다. 저장한 프로젝트가 있다면 [Windows에서 다시 열기](docs/windows-bridge.md#저장한-프로젝트로-다시-수신하기) 또는 [Kit에서 기존 설정 불러오기](docs/kit-bridge.md#기존-설정-불러오기)로 시작한다.
 
 **Omniverse Kit에는 OPC UA Data Bridge(`opcua.bridge`)만 설치한다.** 이전 확장인 OPC UA Receiver와 Live USDA Translator는 사용하지 않는다. Windows 프로그램을 함께 실행하거나 데이터를 USDA 파일로 저장할 필요도 없다.
 

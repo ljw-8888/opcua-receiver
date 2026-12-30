@@ -8,6 +8,8 @@
 
 ## 프로그램 선택
 
+화면 조작을 물으면 [Windows 화면 따라 하기](docs/windows-bridge.md) 또는 [Kit 화면 따라 하기](docs/kit-bridge.md)에서 해당 단계로 안내한다. 두 앱 모두 태그를 직접 골라 수신 목록에 추가할 수 있다. Kit에서 태그 목록 JSON을 열면 대조 후 **목록에 추가 → 수신 시작**을 누른다. 시작 화면의 **기존 설정 불러오기**에서 프로젝트 JSON을 열면 저장한 태그가 모두 일치할 때 바로 수신한다.
+
 - **Windows에서 서버 연결과 매핑을 시험할 때**는 [Windows Bridge](bridge/README.md) 하나로 진행한다. 수신기와 변환기는 기능을 따로 검증하던 프로그램이다. 먼저 설치하거나 실행할 필요가 없다.
 - **Omniverse Kit에서는 [Kit Bridge](exts/opcua.bridge/docs/README.md)만 사용한다.** 확장 ID는 `opcua.bridge`, Python 모듈은 `opcua_bridge`다. 기존 그래픽 확장을 옮길 때는 의존성과 import를 함께 바꾼다. `get_latest_measurements()`와 출처 이름은 그대로 쓴다.
 - **원본 파일 작업을 물었을 때**만 [데스크톱 수신기](opcua-test/receiver-guide.md)와 [Windows Translator](translator/README.md)를 구분해 설명한다. 전자는 Windows·Ubuntu에서 Excel이나 USDA를 주기적으로 저장한다. 후자는 이미 저장된 USDA의 태그와 단위를 확인한다. 이 절차를 Kit 연동 단계에 넣지 않는다.

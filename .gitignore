@@ -5,6 +5,14 @@
 !/README.md
 !/AGENTS.md
 !/CLAUDE.md
+!/docs/
+/docs/*
+!/docs/windows-bridge.md
+!/docs/kit-bridge.md
+!/docs/images/
+/docs/images/*
+!/docs/images/windows/
+!/docs/images/kit/
 !/licenses/
 !/.github/
 !/opcua-test/
