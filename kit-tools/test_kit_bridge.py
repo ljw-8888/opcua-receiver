@@ -175,15 +175,20 @@ class BridgeChecks(unittest.TestCase):
             ((row, other), 0), ((other,), None),
         ]
         with patch.object(api, "get_latest_measurements") as read:
+            with self.assertRaises(TypeError):
+                scope["read_values"]()
+            read.assert_not_called()
             for rows, expected in cases:
                 read.return_value = rows
-                scope["on_readings"](obj, "Connected", "Live", scope["read_values"]())
+                scope["on_readings"](obj, "Connected", "Live", scope["read_values"]("HYCONIS"))
+                read.assert_called_with("HYCONIS")
                 self.assertEqual(obj.pressure, expected)
             self.assertEqual(read.call_count, len(cases))
             scope["read_values"]("HYSYS")
             read.assert_called_with("HYSYS")
             read.return_value = (row, row)
-            self.assertEqual(scope["read_values"]()[("Stream 1", "Pressure")][2], "Duplicate")
+            self.assertEqual(scope["read_values"]("")[("Stream 1", "Pressure")][2], "Duplicate")
+            read.assert_called_with("")
 
     def test_public_calls_do_not_open_settings_for_disconnect(self):
         from unittest.mock import Mock, patch

@@ -1,10 +1,15 @@
 # 그래픽 확장에서 Bridge 측정값 사용하기
 
-같은 Kit 앱에서 Bridge가 **수신과 변환**을 맡고, 그래픽 확장은 **측정값을 읽어 화면을 갱신**한다. 그래픽 확장을 시작할 때 갱신 작업을 한 번 등록한다. 사용자가 Bridge에서 압력을 매핑하면 다음 조회부터 압력값이 들어온다. 나중에 온도를 추가해도 같은 작업이 온도값까지 읽는다.
+Bridge에서 압력 태그를 매핑하면 **변환 결과**에 값이 보인다. 같은 Kit 앱에서 설비 화면까지 갱신하려면 그래픽 확장에 [연결·해제 동작](#연결과-해제)과 [측정값을 읽는 작업](#매핑-후-자동-반영)을 한 번 등록한다.
 
-별도로 매핑 파일을 저장하거나 연동 버튼을 누를 필요가 없다. 다음에 같은 서버에 연결할 때 쓸 설정은 Bridge의 **연결 설정 저장**으로 보관한다.
+| 작업 위치 | Stream 1의 실측 압력을 표시하는 예 |
+|---|---|
+| Bridge의 **태그 매핑** | 원본 태그 `PT101`에 출처 `HYCONIS`, 대상 `Stream 1`, 항목 `Pressure`를 지정한다. |
+| 그래픽 확장 | 이 세 이름으로 행을 찾는다. 상태와 단위를 확인한 뒤 `m.value`를 기존 압력 표시에 반영한다. |
 
-Kit 확장 ID는 `opcua.bridge`, Python 모듈 이름은 `opcua_bridge`다. 측정값만 읽을 때는 아래 두 줄이면 된다. 실측값과 해석값을 따로 읽는 방법은 [출처별 조회](#실측과-해석-구분)를 참고한다.
+사용자가 **매핑 적용**을 누르면 다음 조회부터 값이 들어온다. 이때 파일을 저장하거나 연동 버튼을 따로 누를 필요는 없다.
+
+Kit 확장 ID는 `opcua.bridge`, Python 모듈은 `opcua_bridge`다. 이미 수신 중이라면 같은 Kit 앱에서 아래 두 줄로 전체 측정값을 읽는다.
 
 ```python
 from opcua_bridge import get_latest_measurements
@@ -53,14 +58,14 @@ for m in rows:
 
 반환값은 읽기 전용 객체를 담은 `tuple[Reading, ...]`이다. 한 번 호출하면 메모리에서 최근 변환을 마친 전체 목록을 읽는다. 미매핑·제외된 행과 검색 필터로 숨긴 행도 포함된다. 수신 전이나 중지 후에는 `()`가 반환된다.
 
-| m.target | m.quantity | m.value | m.unit | m.status |
-|---|---|---:|---|---|
-| Stream 1 | Pressure | 4.575 | barG | Live |
-| Stream 1 | Temperature | 0.57 | degC | Live |
-| Stream 10 | Pressure | 5.25 | barG | Live |
-| (빈 문자열) | (빈 문자열) | None | (빈 문자열) | Unmapped |
+| m.origin | m.target | m.quantity | m.value | m.unit | m.status |
+|---|---|---|---:|---|---|
+| HYCONIS | Stream 1 | Pressure | 4.575 | barG | Live |
+| HYSYS | Stream 1 | Pressure | 4.6 | barG | Live |
+| HYSYS | Stream 1 | Liquid Fraction | 12.5 | % | Live |
+| (빈 문자열) | (빈 문자열) | (빈 문자열) | None | (빈 문자열) | Unmapped |
 
-예를 들어 시험 태그 `D07 › C31 › R042 › X17`을 `Stream 1`, `Pressure`로 매핑했다면 첫 번째 예시 행처럼 읽는다. 값은 `m.value`이고 단위는 `m.unit`이다. 원본 확인에는 `m.namespace_uri`, `m.identifier`, `m.quality`, `m.received_at`을 쓴다. `m.number_format`은 숫자 표시 형식이다.
+첫 두 행은 같은 배관의 압력이다. `m.origin`으로 실측과 해석을 구분하고 `m.value`와 `m.unit`을 함께 읽는다. 원본 태그를 확인할 때는 `m.namespace_uri`, `m.identifier`, `m.quality`, `m.received_at`을 쓴다. `m.number_format`은 숫자 표시 형식이다.
 
 ## 실측과 해석 구분
 
@@ -86,13 +91,15 @@ model = index.get(("HYSYS", "Stream 1", "Pressure"))
 
 ## 매핑 후 자동 반영
 
-아래 예제는 1초마다 선택한 출처의 측정값을 한 번에 읽어 `(측정 대상, 측정 항목)`으로 찾을 수 있게 정리한다. 화면에 500개를 표시해도 함수는 한 번만 호출한다. 이름은 대소문자와 공백까지 일치해야 한다. 예를 들어 `Mass Flow`와 `MassFlow`는 서로 다른 항목이다.
+아래 코드는 1초마다 한 출처의 측정값을 한 번에 읽는다. 화면에 표시할 항목이 500개여도 조회는 한 번이다. 각 항목은 `(측정 대상, 측정 항목)`으로 찾는다. `Mass Flow`와 `MassFlow`처럼 공백이나 대소문자가 다르면 서로 다른 항목으로 처리한다.
+
+예제의 `read_values(origin)`에는 출처를 꼭 넘긴다. `read_values("HYCONIS")`는 실측, `read_values("HYSYS")`는 해석, `read_values("")`는 출처를 지정하지 않은 항목만 읽는다. 두 출처를 한 화면에 표시할 때는 [전체 조회 예제](#실측과-해석-구분)처럼 `get_latest_measurements()`를 호출하고 출처까지 포함해 찾는다.
 
 ```python
 import asyncio
 import opcua_bridge as bridge
 
-def read_values(origin=""):
+def read_values(origin):
     values = {}
     for m in bridge.get_latest_measurements(origin):
         if not m.target or not m.quantity:
@@ -125,7 +132,9 @@ async def follow_bridge(on_update, get_origin):
         await asyncio.sleep(0.1)
 ```
 
-그래픽 확장에서 정의한 `on_update`는 연결 상태, 수신 상태, 이번에 읽은 측정값을 받는다. 매번 목록을 통째로 교체하면 매핑을 해제하거나 이름을 바꾼 항목에 이전 값이 남지 않는다. 다음은 Stream 1의 압력을 읽는 예다.
+`read_values("HYCONIS")`가 위 표의 압력을 읽으면 `values[("Stream 1", "Pressure")]`는 `(4.575, "barG", "Live")`다.
+
+`follow_bridge`는 연결 상태, 수신 상태, 이번에 읽은 측정값을 `on_update`에 넘긴다. 아래에서는 `on_readings`가 이 세 값을 받아 `self.pressure`를 갱신한다. 기존 화면의 압력 표시에는 이 값을 연결한다. 매핑을 해제했거나 단위가 맞지 않으면 `None`이 되므로 이전 숫자를 현재값으로 표시하지 않는다.
 
 ```python
 def on_readings(self, connection, reception, values):
@@ -156,7 +165,7 @@ def on_shutdown(self):
     self._readings_task = None
 ```
 
-해석값을 볼 때는 `self.origin = "HYSYS"`, 실측으로 돌아갈 때는 `self.origin = "HYCONIS"`로 바꾼다. 출처를 지정하지 않은 프로젝트에서는 처음부터 `self.origin = ""`로 둔다. 출처가 바뀌면 다음 상태 확인 때 목록을 교체한다. 재접속이나 매핑 재적용은 필요 없다.
+`self.origin`은 Bridge에서 지정한 출처와 맞춘다. 위 예제는 실측(`"HYCONIS"`)으로 시작한다. 해석값을 보려면 `"HYSYS"`로 바꾼다. `D07`의 `X17`처럼 매핑할 때 출처를 비워 둔 태그는 `self.origin = ""`로 읽는다. 이 경우 `"HYCONIS"`를 선택하면 압력값이 나오지 않는다. 다음 조회부터 선택한 출처의 값만 들어온다. 서버에 다시 연결하거나 매핑을 바꿀 필요는 없다.
 
 예제의 1초는 측정값 조회 간격이고 0.1초는 상태 확인 간격이다. Bridge는 서버에서 데이터가 들어오거나 매핑이 바뀔 때 메모리의 결과를 갱신한다. 그래픽 확장은 OPC UA에 다시 접속하거나 USDA를 읽을 필요가 없다.
 

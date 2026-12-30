@@ -1,5 +1,7 @@
 # USDA 데이터 형식
 
+[Windows 수신기](receiver-guide.md)가 저장하고 [Windows Translator](../translator/README.md)가 읽는 파일의 구조다. [Windows Bridge와 Kit Bridge](../README.md)는 메모리에서 값을 변환하므로 이 파일이 필요 없다.
+
 한 파일에는 OPC UA 서버 한 곳의 데이터를 담는다. 파일 형식은 레이어의 `customLayerData["opcuaFormat"]`에서 확인한다. `/Telemetry` 아래에는 연결 정보가 있고, `/Telemetry/Tags` 아래에는 구독한 태그마다 Prim이 하나씩 있다.
 
 | Prim | Custom attribute | 의미 |

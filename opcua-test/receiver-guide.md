@@ -1,31 +1,14 @@
-# Windows·Ubuntu 수신기 GUI 가이드
+# Windows 수신기 · 원본값을 파일로 저장하기
 
-서버 연결부터 매핑까지 시험할 때는 [Windows Bridge](../bridge/README.md)를 사용한다. Omniverse에는 [Kit Bridge](../exts/opcua.bridge/docs/README.md)만 설치한다.
+선택한 태그의 최신값을 Excel이나 USDA 파일에 주기적으로 기록하는 별도 프로그램이다. 실시간 수신과 매핑을 한 앱에서 하려면 [Windows Bridge](../docs/windows-bridge.md)를 사용한다. Omniverse에서는 [Kit Bridge](../docs/kit-bridge.md)만 설치하면 된다.
 
 <a id="데스크톱-수신기-실행"></a>
 
 <a id="1-데스크톱-수신기로-opc-ua-연결-테스트"></a>
 
-## 원본 파일을 저장하는 데스크톱 수신기
+## 수신기 실행
 
-Windows와 Ubuntu에서 같은 순서로 조작한다. 선택한 태그의 최신값을 Excel 또는 USDA 파일에 주기적으로 저장한다.
-
-### Windows 데스크톱 실행
-
-Windows x64에서 `OPCUA-Receiver.exe`를 내려받아 실행한다. [Windows 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.4.0/OPCUA-Receiver.exe)
-
-### Ubuntu 데스크톱 실행
-
-배포 파일을 내려받은 폴더에서 압축을 풀고 실행한다. [Ubuntu x86-64 수신기 v0.3.2 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.3.2/OPCUA-Receiver-Ubuntu-x86_64.tar.gz)
-
-```bash
-mkdir -p opcua-receiver-app
-tar -xzf OPCUA-Receiver-Ubuntu-x86_64.tar.gz -C opcua-receiver-app
-cd opcua-receiver-app
-./OPCUA-Receiver
-```
-
-앱 메뉴에 등록하려면 같은 폴더에서 `bash install-launcher.sh`를 실행한다.
+Windows x64에서 [Windows 수신기 0.4.0](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.4.0/OPCUA-Receiver.exe)을 내려받아 `OPCUA-Receiver.exe`를 실행한다.
 
 ### 시험 서버의 태그 경로
 
@@ -37,20 +20,20 @@ cd opcua-receiver-app
 | D07 (Equipment Code) | **D07 → 하위 태그 조회**로 112개를 조회한다. 단위는 [태그 정의서](../translator/test-server/OPCUA_태그_정의서.xlsx)에서 확인한다. |
 | Telemetry | 아래 화면처럼 Stream 1의 압력과 온도를 선택한다. |
 
-Windows에서 파일을 열어 매핑을 검토하려면 **USDA (.usda)**로 저장하고 [Translator에서 매핑 Excel을 만든다](../translator/README.md#usda에서-매핑-excel-만들기).
+Windows에서 파일을 열어 매핑을 검토하려면 **USDA (.usda)** 형식으로 저장하고 [Translator에서 매핑 Excel을 만든다](../translator/README.md#usda에서-매핑-excel-만들기).
 
 ## 1. 서버에 연결하고 태그 고르기
 
 1. **서버 연결** 탭의 서버 주소(Endpoint URL)에 `opc.tcp://218.52.73.150:4840`를 입력하고 **연결**을 누른다. 현장에서는 운영자가 준 Endpoint를 입력한다.
-2. 오른쪽 위에 **연결됨 · 수신 대기**가 뜨면 **서버 항목**에서 설비나 그룹을 누른다. 예시의 압력은 **Objects → Telemetry**에 있다.
-3. **태그 검색**에 `Stream/1/`을 입력하고 `Stream/1/Pressure`를 체크한다. 왼쪽의 `수신할 태그 목록 (1)`을 누르면 선택한 압력만 보인다.
+2. 오른쪽 위에 **연결됨 · 수신 대기**가 뜨면 **서버 항목**에서 설비나 그룹을 누른다. 아래 화면은 **Objects → Telemetry**가 보이는 경우다. 다른 폴더가 보이면 [시험 서버의 태그 경로](#시험-서버의-태그-경로)에서 현재 모드를 확인한다.
+3. Telemetry에서는 **태그 검색**에 `Stream/1/`을 입력하고 `Stream/1/Pressure`를 체크한다. 왼쪽의 **수신할 태그 목록 (1)** 버튼을 누르면 선택한 압력만 보인다.
 
 ![Telemetry에서 Stream/1/을 검색하고 압력 한 개를 선택한 수신기](guide-images/browse.png)
 
 ### 설비 여러 대에서 같은 항목 고르기
 
 1. 왼쪽 **서버 항목**에서 조회할 공정이나 설비를 누른다. 바로 아래에 있는 태그가 보인다. **하위 태그 조회**를 누르면 그 아래의 설비와 측정 항목까지 한 번에 찾는다. 서버 전체를 확인할 때는 **Objects**에서 시작한다.
-2. **태그 검색**에 태그 코드나 설비명을 입력한다. 예를 들어 `A001`로 여러 설비의 같은 항목을 찾고, `EQ_002 A001`로 한 설비의 항목만 찾을 수 있다. 서버 경로·표시명·BrowseName·Namespace URI·NodeId에서 검색한다. 정의서의 경로를 그대로 붙여 넣어도 된다. 예를 들어 `Objects / D07 / C31 / R042`는 설비 안의 태그를, `D07/C31/R042/X17`은 그중 X17을 찾는다.
+2. **태그 검색**에 태그 코드나 설비명을 입력한다. 아래 화면의 `A001`은 여러 설비에서 같은 항목을 찾는 예다. `EQ_002 A001`을 입력하면 설비가 하나로 좁혀진다. Equipment Code 모드에서는 `Objects / D07 / C31 / R042`로 설비를 찾고 `D07/C31/R042/X17`으로 한 태그를 찾는다. 서버 경로, 표시명, BrowseName, Namespace URI, NodeId로도 검색할 수 있다.
 3. 왼쪽 **조회한 태그**에는 이번 연결에서 찾은 서버 관리 항목과 설비 태그가 함께 들어 있다. 표 위의 **현재 목록**은 지금 보이는 태그 수, **수신 선택**은 화면 밖의 항목도 포함한 전체 선택 수다. **전체 선택**을 누르면 현재 검색 결과가 수신할 태그 목록에 추가된다. **전체 선택 해제**도 같은 범위에만 적용된다. 검색으로 가려진 태그의 선택은 유지된다.
 4. 왼쪽 **수신할 태그 목록**에서 최종 선택을 확인한다. **조회한 태그**를 누르면 이번 연결에서 찾은 태그를 다시 볼 수 있다. 수신은 **수신·저장 시작**을 누를 때 시작한다.
 
@@ -123,7 +106,7 @@ Windows 실행 파일은 최근 접속 기록을 `%LOCALAPPDATA%\OPC UA Receiver
 
 ![압력과 온도를 수신하면서 telemetry.xlsx를 5초마다 저장하는 화면](guide-images/receiving.png)
 
-표의 **수신 시각 (KST)**은 태그별로 값을 받은 시각이다. 아래 **마지막 저장 성공 (KST)**은 파일에 쓴 시각이다. Excel에는 측정·수신·저장 시각이 한국 시간(`+09:00`)으로 기록된다. **소수점 자동**에서 자릿수를 바꿔도 Excel과 USDA에는 원래 값이 저장된다.
+표의 **수신 시각**은 태그별로 값을 받은 시각이고, 아래 **마지막 저장 성공**은 파일에 쓴 시각이다. 둘 다 한국 시간(KST)으로 표시된다. Excel에는 측정·수신·저장 시각이 한국 시간(`+09:00`)으로 기록된다. **소수점 자동**에서 자릿수를 바꿔도 Excel과 USDA에는 원래 값이 저장된다.
 
 원본을 Excel에서 열어 두면 파일 잠금 때문에 저장이 지연될 수 있다. **Excel 저장값 보기**로 수신기 안에서 마지막 저장 내용을 확인할 수 있다. Windows에 Excel이 설치돼 있으면 미리보기에서 **Microsoft Excel 창으로 보기**를 눌러 별도의 보기용 창을 열 수 있다.
 
@@ -144,3 +127,21 @@ USDA 내부의 시각은 UTC로 유지하고, 수신기와 Translator 화면에�
 태그를 바꿀 때는 **수신 중지**를 누른 뒤 목록을 고친다. 표에는 마지막 값이 남고 서버 연결은 유지된다. 작업을 마치고 접속을 끊으려면 **연결 해제**를 누른다.
 
 중지할 때 다른 프로그램이 USDA 파일을 잠그고 있으면 수신기가 약 1초 동안 다시 저장을 시도한다. 그래도 잠겨 있으면 같은 폴더에 `telemetry.usda.opcua-stop`을 남긴다. 이 파일은 Translator에 중지 사실을 알린다. 잠금을 풀고 저장을 재개하면 수신기가 지운다. 중지 기록도 남기지 못했다는 메시지가 뜨면 파일 잠금과 폴더 쓰기 권한을 확인한다.
+
+## 수신기 빌드
+
+저장소 전체를 복제하고 `opcua-test` 폴더에서 PowerShell을 연다. 수신기와 Bridge가 함께 쓰는 코드는 `shared` 폴더에 있다.
+
+```powershell
+py -3.12 -m venv .venv
+$python = ".\.venv\Scripts\python.exe"
+& $python -m pip install -r requirements-receiver.txt
+& $python receiver_gui.py
+```
+
+실행한 창을 닫고 아래 명령으로 빌드한다. 릴리스에 첨부된 `asyncua` 소스를 사용할 때는 압축을 푼 폴더를 지정해 먼저 `& $python -m pip install --force-reinstall --no-deps "C:\src\asyncua-2.1.0"`를 실행한다.
+
+```powershell
+& $python -m pip install PyInstaller==6.22.3
+& $python -m PyInstaller --clean --noconfirm --distpath ../dist --workpath ../build receiver.spec
+```
