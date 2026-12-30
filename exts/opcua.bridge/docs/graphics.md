@@ -20,7 +20,9 @@ Bridge와 그래픽 확장을 같은 Kit 앱에서 실행한다. 그래픽 확�
 "opcua.bridge" = {}
 ```
 
-기존 앱의 연결·해제 동작에서 각각 아래 함수를 호출한다. 두 함수 모두 Kit 메인 스레드에서 실행한다.
+기존 앱의 **OPC UA 연결** 버튼 옆에 **연결 해제** 버튼을 둔다. 두 버튼 근처나 앱의 상태 영역에 [연동 상태](#상태-판단)를 표시한다. 사용자가 Bridge 설정 창을 닫은 뒤에도 상태를 확인할 수 있어야 한다.
+
+**OPC UA 연결**에는 `connect_opcua`, **연결 해제**에는 `disconnect_opcua`를 연결한다. 두 함수 모두 버튼을 누를 때 Kit 메인 스레드에서 실행한다.
 
 ```python
 import opcua_bridge as bridge
@@ -32,8 +34,8 @@ def disconnect_opcua():
     return bridge.request_disconnect()
 ```
 
-- Kit 시작 시에는 측정값을 읽는 작업만 등록한다. 확장을 로드하거나 측정값을 조회해도 서버에 접속하지 않는다.
-- 사용자가 **연결**을 누르면 `show_settings()`로 [시작 화면](README.md#opc-ua-연동)을 연다. 직접 연결하거나 저장한 설정을 선택해야 접속한다. 이미 수신 중이면 현재 작업으로 돌아간다.
+- Kit 시작 시에는 [갱신 작업](#매핑-후-자동-반영)만 한 번 등록한다. **Autoload**로 Bridge를 켜도 설정 창을 띄우거나 최근 서버에 자동 접속하지 않는다.
+- **OPC UA 연결**을 누르면 `show_settings()`로 [시작 화면](README.md#opc-ua-연동)을 연다. **직접 연결 설정**에서는 수신할 태그를 선택해 수신을 시작하고 매핑한다. **기존 설정 불러오기**에서는 저장한 태그가 모두 일치하면 바로 수신하고 기존 매핑을 적용한다. 이미 수신 중이면 현재 작업으로 돌아간다.
 - **창 닫기**는 수신과 변환에 영향을 주지 않는다. **수신 중지**는 구독만 멈추고 서버 접속을 유지한다.
 - **해제**는 진행 중인 연결이나 재연결을 취소하고 구독과 세션을 종료한다. 같은 Bridge를 사용하는 모든 확장에 적용된다. 설정 창을 열 필요가 없다. 저장한 프로젝트와 매핑은 유지한다.
 - `request_disconnect()`가 `True`를 반환하면 요청을 접수한 것이다. 이때부터 측정값 조회는 빈 튜플을 반환한다. 종료 완료는 `get_connection_state() == "Disconnected"`로 확인한다. 이미 해제했거나 해제 중이면 `False`다.
@@ -160,17 +162,42 @@ def on_shutdown(self):
 
 ## 상태 판단
 
-| 상황 | get_connection_state() | get_reception_state() |
-|---|---|---|
-| 미연결 또는 해제 완료 | Disconnected | Stopped |
-| 최초 접속 중 | Connecting | Stopped |
-| 연결 후 태그 선택 전, 수신 중지 | Connected | Stopped |
-| 첫 변환 대기 | Connected | Waiting |
-| 측정값 조회 가능 | Connected | Live |
-| 수신 중 통신 단절 | Reconnecting | Reconnecting |
-| 해제 요청 처리 중 | Disconnecting | Stopped |
+서버에 연결된 뒤에도 수신할 태그를 고르거나 매핑을 작성하는 동안에는 화면에 값이 없을 수 있다. 위 예제의 `on_readings`에서 받은 두 상태와 그래픽에 실제로 반영한 항목 수를 함께 사용한다.
 
-구독이 없어도 서버 연결은 유지될 수 있다. 이때 수신 상태는 `Stopped`다. 연결 전환 중에는 두 함수를 따로 읽은 결과가 잠시 다를 수 있다. 연결과 수신이 모두 정상일 때 최신 목록을 확인한다.
+| 화면에 표시할 문구 예 | get_connection_state() | get_reception_state() |
+|---|---|---|
+| 연결 안 됨 | Disconnected | Stopped |
+| 연결 중 | Connecting | Stopped |
+| 연결됨 · 수신 대기 | Connected | Stopped |
+| 연결됨 · 첫 값 대기 | Connected | Waiting |
+| 수신 중 · 화면 반영 대기 | Connected | Live |
+| 연동 중 · 2/3개 표시 | Connected | Live |
+| 재연결 중 | Reconnecting | Reconnecting 또는 Stopped |
+| 연결 해제 중 | Disconnecting | Stopped |
+
+수신 상태가 `Live`여도 **지금 화면에 반영한 항목**이 없으면 대기로 표시한다. 예를 들어 현재 출처에서 압력·온도·유량을 표시하는데 압력과 온도만 정상이라면 `2/3개 표시`다. `total`은 현재 화면에 연결할 항목 수, `shown`은 그중 이번 갱신에서 유효한 값을 표시한 항목 수다. 서버 태그 수나 Bridge의 전체 매핑 수를 쓰면 다른 화면의 값까지 포함된다.
+
+```python
+def status_text(connection, reception, shown, total):
+    if connection != "Connected":
+        return {
+            "Disconnected": "연결 안 됨",
+            "Connecting": "연결 중",
+            "Reconnecting": "재연결 중",
+            "Disconnecting": "연결 해제 중",
+        }.get(connection, "상태 확인 중")
+    if reception == "Stopped":
+        return "연결됨 · 수신 대기"
+    if reception == "Waiting":
+        return "연결됨 · 첫 값 대기"
+    if reception != "Live":
+        return "상태 확인 중"
+    if shown == 0:
+        return "수신 중 · 화면 반영 대기"
+    return f"연동 중 · {shown}/{total}개 표시"
+```
+
+화면 갱신이 끝날 때마다 `status_text(connection, reception, shown, total)`의 반환값으로 상태 표시를 바꾼다. 연결 상태가 바뀌면 측정값이 비어도 즉시 갱신한다. 상태를 그리기 위해 측정값을 다시 조회할 필요는 없다.
 
 - 수신 상태가 `Live`여도 개별 행의 상태는 다르다. `m.status == "Live"`이고 `m.value is not None`인 행만 사용한다. 숫자 0은 유효하다.
 - 항목이 없거나 중복되면 이전 값을 쓰지 않는다. 단위가 다르거나 품질에 문제가 있을 때도 마찬가지다. 매핑 변경 직후에는 새 변환이 끝날 때까지 목록이 잠시 비어 있을 수 있다.
@@ -178,7 +205,9 @@ def on_shutdown(self):
 
 ## 연동 확인
 
-1. Bridge 창을 열고 수신을 시작한다. 아직 매핑이 없으면 `read_values(self.origin)`에 압력이 없어야 한다.
-2. 선택한 출처에 압력 하나를 매핑한다. 다음 조회에서 `("Stream 1", "Pressure")`의 값과 단위를 **변환 결과**와 대조한다.
-3. 매핑을 변경하거나 해제하고 이전 키가 사라지는지 확인한다. 설정 창을 닫아도 수신은 계속돼야 한다.
-4. 외부에서 해제를 요청한다. 측정값이 비고 연결이 종료되는지 확인한다. 기존 설정으로 다시 연결하면 갱신 작업을 재등록하지 않아도 값이 들어와야 한다.
+1. 앱을 다시 실행한다. 최근 설정이 있어도 Bridge 창은 닫혀 있고 **연결 안 됨**으로 표시돼야 한다.
+2. 앱의 **OPC UA 연결 → 직접 연결 설정**에서 서버에 연결한다. **연결됨 · 수신 대기**를 확인한 뒤 매핑하지 않은 태그를 수신한다. 원본값이 들어와도 아직 화면에 압력이 표시되지 않아야 한다.
+3. 선택한 출처에 압력을 매핑한다. 추가 조작 없이 다음 조회부터 `("Stream 1", "Pressure")`의 값과 단위가 **변환 결과**와 일치하고 상태가 **연동 중**으로 바뀌는지 확인한다. 압력이 0이어도 표시해야 한다.
+4. 매핑을 변경하거나 해제하면 이전 항목이 사라지는지 확인한다. 매핑을 복원하고 **연결 설정 저장**으로 프로젝트를 저장한다. 창을 닫아도 화면은 계속 갱신돼야 한다.
+5. 앱의 **연결 해제**를 누른다. `get_latest_measurements()`가 빈 튜플을 반환하는지 확인한다. `Disconnected`가 되면 **연결 안 됨**으로 표시한다. 통신 장애에 따른 **재연결 중**과 구분한다.
+6. **OPC UA 연결 → 기존 설정 불러오기**에서 저장한 프로젝트를 연다. 모든 태그가 일치하면 수신과 화면 갱신이 다시 시작돼야 한다. 창을 여러 번 열어도 갱신 작업은 한 개만 실행돼야 한다.
