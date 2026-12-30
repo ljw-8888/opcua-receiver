@@ -4,6 +4,8 @@
 
 별도로 매핑 파일을 저장하거나 연동 버튼을 누를 필요가 없다. 다음에 같은 서버에 연결할 때 쓸 설정은 Bridge의 **연결 설정 저장**으로 보관한다.
 
+Kit 앱의 OPC UA 확장은 `hd.opcua.bridge` 하나다. 이전 수신기와 Translator를 의존성에 추가하지 않는다. 기존 연동 코드를 옮길 때는 `get_latest_measurements`의 모듈을 `hd_opcua_bridge`로 바꾸고, 실측과 해석을 함께 받는다면 [출처별 조회](#실측과-해석-구분)를 확인한다.
+
 ## 연결과 해제
 
 Bridge와 그래픽 확장을 같은 Kit 앱에서 실행한다. 그래픽 확장의 `config/extension.toml`에 있는 `[dependencies]` 아래에 다음 한 줄을 추가한다.

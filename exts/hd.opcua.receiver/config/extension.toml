@@ -1,6 +1,6 @@
 [package]
-title = "OPC UA Receiver"
-description = "Browse OPC UA servers, select telemetry tags and save live values to Excel or USDA."
+title = "[Legacy] OPC UA Receiver"
+description = "Legacy file workflow. Use OPC UA Data Bridge (hd.opcua.bridge) for Kit."
 version = "0.4.5"
 category = "Visualization"
 readme = "docs/README.md"

@@ -1,6 +1,6 @@
 [package]
-title = "Live USDA Translator"
-description = "Read measurements from OPC UA receiver USDA files and display selected tags in the viewport."
+title = "[Legacy] Live USDA Translator"
+description = "Legacy file workflow. Use OPC UA Data Bridge (hd.opcua.bridge) for Kit."
 version = "0.5.1"
 category = "Visualization"
 readme = "docs/README.md"

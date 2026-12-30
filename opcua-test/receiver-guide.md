@@ -1,6 +1,33 @@
 # Windows·Ubuntu 수신기 GUI 가이드
 
-Windows와 Ubuntu에서 같은 순서로 조작한다. [수신기 다운로드와 실행](../README.md#데스크톱-수신기로-opc-ua-연결-테스트)
+서버 연결부터 매핑까지 시험할 때는 [Windows Bridge](../bridge/README.md)를 사용한다. Omniverse에는 [Kit Bridge](../exts/hd.opcua.bridge/docs/README.md)만 설치한다.
+
+<a id="데스크톱-수신기-실행"></a>
+
+<a id="1-데스크톱-수신기로-opc-ua-연결-테스트"></a>
+
+## 원본 파일을 저장하는 데스크톱 수신기
+
+Windows와 Ubuntu에서 같은 순서로 조작한다. 선택한 태그의 최신값을 Excel 또는 USDA 파일에 주기적으로 저장한다.
+
+### Windows 데스크톱 실행
+
+Windows x64에서 `OPCUA-Receiver.exe`를 내려받아 실행한다. [Windows 수신기 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.4.0/OPCUA-Receiver.exe)
+
+### Ubuntu 데스크톱 실행
+
+배포 파일을 내려받은 폴더에서 압축을 풀고 실행한다. [Ubuntu x86-64 수신기 v0.3.2 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.3.2/OPCUA-Receiver-Ubuntu-x86_64.tar.gz)
+
+```bash
+mkdir -p opcua-receiver-app
+tar -xzf OPCUA-Receiver-Ubuntu-x86_64.tar.gz -C opcua-receiver-app
+cd opcua-receiver-app
+./OPCUA-Receiver
+```
+
+앱 메뉴에 등록하려면 같은 폴더에서 `bash install-launcher.sh`를 실행한다.
+
+### 시험 서버의 태그 경로
 
 시험 서버에 연결한 뒤 **서버 항목 → Objects**를 펼친다. 현재 실행 중인 모드에 따라 보이는 폴더가 다르다.
 
@@ -10,7 +37,7 @@ Windows와 Ubuntu에서 같은 순서로 조작한다. [수신기 다운로드�
 | D07 (Equipment Code) | **D07 → 하위 태그 조회**로 112개를 조회한다. 단위는 [태그 정의서](../translator/test-server/OPCUA_태그_정의서.xlsx)에서 확인한다. |
 | Telemetry | 아래 화면처럼 Stream 1의 압력과 온도를 선택한다. |
 
-태그 코드를 측정 항목으로 바꾸려면 **USDA (.usda)**로 저장한 뒤 [Translator에서 매핑 Excel을 만든다](../translator/README.md#usda에서-매핑-excel-만들기).
+Windows에서 파일을 열어 매핑을 검토하려면 **USDA (.usda)**로 저장하고 [Translator에서 매핑 Excel을 만든다](../translator/README.md#usda에서-매핑-excel-만들기).
 
 ## 1. 서버에 연결하고 태그 고르기
 
@@ -112,7 +139,7 @@ USDA 내부의 시각은 UTC로 유지하고, 수신기와 Translator 화면에�
 
 수신할 태그 목록은 `receiver-tags.json`, 조회한 원본 목록은 `server-tags.xlsx`로 저장할 수 있다. 수신기에서 태그를 다시 고르거나 원본을 대조할 때 쓴다.
 
-[Windows Translator](../translator/README.md)에서 USDA를 연 뒤 **JSON 불러오기**로 매핑을 적용한다. Kit에서는 **Live USDA Translator → Open USDA... → Load JSON...** 순서로 같은 파일을 연다. Telemetry 서버에는 [Telemetry 매핑](../translator/test-server/test-server-mapping.json)을 사용한다. [Translator에서 파일 열기](../exts/hd.usda.translator/docs/README.md#실행) · [USDA 데이터 형식](../exts/hd.opcua.receiver/docs/README.md#usda-데이터-형식)
+[Windows Translator](../translator/README.md)에서 USDA를 연 뒤 **JSON 불러오기**로 매핑을 적용한다. Telemetry 서버에는 [Telemetry 매핑](../translator/test-server/test-server-mapping.json)을 사용한다. [USDA 데이터 형식](../exts/hd.opcua.receiver/docs/README.md#usda-데이터-형식)
 
 태그를 바꿀 때는 **수신 중지**를 누른 뒤 목록을 고친다. 표에는 마지막 값이 남고 서버 연결은 유지된다. 작업을 마치고 접속을 끊으려면 **연결 해제**를 누른다.
 
