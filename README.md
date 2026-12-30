@@ -148,6 +148,7 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 </details>
 
+기존 Kit 프로젝트에 연동할 경우 [개발 및 검증 지침(AGENTS.md)](AGENTS.md)을 참고한다.
 ## 라이선스
 
 통신 라이브러리의 소스와 라이선스는 [Windows Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.0)와 [Kit Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.7.0)에서 받을 수 있다. [Windows Bridge 사용 고지](licenses/bridge-asyncua-NOTICE.txt)
