@@ -9,24 +9,24 @@ import unittest
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "exts/hd.opcua.bridge"))
+sys.path.insert(0, str(ROOT / "exts/opcua.bridge"))
 sys.path.append(str(ROOT / "bridge"))
 
-import hd_opcua_bridge as api
-from hd_opcua_bridge.controller import Bridge, category, parent_label, search_rows, compare_sources, by_key, review_detail
-from hd_opcua_bridge.integration import change_kind, import_summary, match_import, mapping_report, rule_usage
-from hd_opcua_bridge.core.telemetry import Segment
-from hd_opcua_bridge.core.bridge_engine import memory_snapshot
-from hd_opcua_bridge.core.live_session import Frame
-from hd_opcua_bridge.core.mapping import make_rule
-from hd_opcua_bridge.core.measurements import translate
-from hd_opcua_bridge.core.project import load_project
-from hd_opcua_bridge.core.tag_catalog import address_key
-from hd_opcua_bridge.core import workbook, source_rules as sources
+import opcua_bridge as api
+from opcua_bridge.controller import Bridge, category, parent_label, search_rows, compare_sources, by_key, review_detail
+from opcua_bridge.integration import change_kind, import_summary, match_import, mapping_report, rule_usage
+from opcua_bridge.core.telemetry import Segment
+from opcua_bridge.core.bridge_engine import memory_snapshot
+from opcua_bridge.core.live_session import Frame
+from opcua_bridge.core.mapping import make_rule
+from opcua_bridge.core.measurements import translate
+from opcua_bridge.core.project import load_project
+from opcua_bridge.core.tag_catalog import address_key
+from opcua_bridge.core import workbook, source_rules as sources
 from test_equivalence import tag, URL
 from bridge_engine import memory_snapshot as desktop_snapshot
-from hd_usda_translator.measurements import translate as desktop_translate
-from hd_usda_translator.mapping import make_rule as desktop_rule
+from usda_translator.measurements import translate as desktop_translate
+from usda_translator.mapping import make_rule as desktop_rule
 
 
 def mapped(snapshot, fn):
@@ -158,7 +158,7 @@ class BridgeChecks(unittest.TestCase):
 
     def test_guide_reads_once_and_replaces_removed_changed_or_invalid_rows(self):
         from unittest.mock import patch
-        guide = (ROOT / "exts/hd.opcua.bridge/docs/graphics.md").read_text(encoding="utf8")
+        guide = (ROOT / "exts/opcua.bridge/docs/graphics.md").read_text(encoding="utf8")
         snippets = [block.split("```", 1)[0] for block in guide.split("```python\n")[1:]]
         scope = {}
         for code in snippets:
@@ -284,7 +284,7 @@ class ConnectionScreen(unittest.IsolatedAsyncioTestCase):
 
         ui = SimpleNamespace(SimpleStringModel=StringModel)
         with patch.dict(sys.modules, {"omni": SimpleNamespace(ui=ui), "omni.ui": ui}):
-            from hd_opcua_bridge.panel import Panel, comparison_summary
+            from opcua_bridge.panel import Panel, comparison_summary
         self.comparison_summary = comparison_summary
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

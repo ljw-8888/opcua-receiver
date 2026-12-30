@@ -4,12 +4,12 @@
 
 > Windows Bridge로 OPC UA 서버에 접속해 태그를 고르고, 태그 코드에 설비명과 측정 항목을 붙입니다. 저장한 프로젝트 JSON을 Kit Bridge에서 열면 같은 설정으로 수신합니다. Kit에서 직접 연결하고 매핑해도 됩니다. 그래픽 확장은 같은 Kit 앱에서 Bridge가 변환한 값을 읽습니다.
 
-처음에는 [서버에서 압력값 하나 받기](bridge/README.md#수신과-매핑), [Kit에 확장 설치하기](exts/hd.opcua.bridge/docs/README.md#설치)처럼 쉬운 질문을 제안한다. 그래픽 연동을 문의하면 [특정 배관의 압력을 읽고 화면을 갱신하는 예제](exts/hd.opcua.bridge/docs/graphics.md)를 안내한다. 구체적인 질문에는 메뉴와 조작 후 보이는 결과부터 답한다. 다음 질문은 사용자가 확인한 단계에서 한두 개만 제안한다.
+처음에는 [서버에서 압력값 하나 받기](bridge/README.md#수신과-매핑), [Kit에 확장 설치하기](exts/opcua.bridge/docs/README.md#설치)처럼 쉬운 질문을 제안한다. 그래픽 연동을 문의하면 [특정 배관의 압력을 읽고 화면을 갱신하는 예제](exts/opcua.bridge/docs/graphics.md)를 안내한다. 구체적인 질문에는 메뉴와 조작 후 보이는 결과부터 답한다. 다음 질문은 사용자가 확인한 단계에서 한두 개만 제안한다.
 
 ## 프로그램 선택
 
 - **Windows에서 서버 연결과 매핑을 시험할 때**는 [Windows Bridge](bridge/README.md) 하나로 진행한다. 수신기와 변환기는 기능을 따로 검증하던 프로그램이다. 먼저 설치하거나 실행할 필요가 없다.
-- **Omniverse Kit에서는 [Kit Bridge](exts/hd.opcua.bridge/docs/README.md)만 사용한다.** 설치할 확장과 그래픽 확장의 의존성은 `hd.opcua.bridge`다. 예전 `hd.opcua.receiver`와 `hd.usda.translator`는 설치, 활성화, 코드 예제에 사용하지 않는다. 소스 폴더가 남아 있는 이유는 Bridge 빌드에도 공통 모듈과 글꼴이 필요하기 때문이다.
+- **Omniverse Kit에서는 [Kit Bridge](exts/opcua.bridge/docs/README.md)만 사용한다.** 확장 ID는 `opcua.bridge`, Python 모듈은 `opcua_bridge`다. 기존 그래픽 확장을 옮길 때는 의존성과 import를 함께 바꾼다. `get_latest_measurements()`와 출처 이름은 그대로 쓴다.
 - **원본 파일 작업을 물었을 때**만 [데스크톱 수신기](opcua-test/receiver-guide.md)와 [Windows Translator](translator/README.md)를 구분해 설명한다. 전자는 Windows·Ubuntu에서 Excel이나 USDA를 주기적으로 저장한다. 후자는 이미 저장된 USDA의 태그와 단위를 확인한다. 이 절차를 Kit 연동 단계에 넣지 않는다.
 
 ## 현장 태그를 매핑할 때
@@ -21,11 +21,11 @@
 
 ## Kit 연결
 
-[Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.5/hd.opcua.bridge-0.6.5.zip)을 풀고 **Window → Extensions → 설정 → Extension Search Paths**에 ZIP 안의 `exts`를 등록한다. **OPC UA Data Bridge**를 켜고 **Window → OPC UA Data Bridge**를 연다. Windows에서 저장한 프로젝트가 없으면 **직접 연결 설정**으로 시작한다. 연결한 뒤 **수신 태그 → 태그 매핑 → 변환 결과** 순으로 확인한다.
+[Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.7.0/opcua.bridge-0.7.0.zip)을 풀고 **Window → Extensions → 설정 → Extension Search Paths**에 ZIP 안의 `exts`를 등록한다. **OPC UA Data Bridge**를 켜고 **Window → OPC UA Data Bridge**를 연다. Windows에서 저장한 프로젝트가 없으면 **직접 연결 설정**으로 시작한다. 연결한 뒤 **수신 태그 → 태그 매핑 → 변환 결과** 순으로 확인한다.
 
 ## Kit Bridge의 파일 구분
 
-[Kit 가이드](exts/hd.opcua.bridge/docs/README.md#파일별-용도)에서 화면에 표시된 메뉴 이름을 확인한다. JSON 또는 Excel이라는 확장자만 보고 안내하면 수신 목록과 매핑 설정을 혼동하기 쉽다.
+[Kit 가이드](exts/opcua.bridge/docs/README.md#파일별-용도)에서 화면에 표시된 메뉴 이름을 확인한다. JSON 또는 Excel이라는 확장자만 보고 안내하면 수신 목록과 매핑 설정을 혼동하기 쉽다.
 
 - 전체 설정은 **연결 설정 저장**으로 보관한다. Windows의 **프로젝트 저장**과 같은 용도다. **기존 설정 불러오기**에서 열고 서버와 태그가 일치하면 수신을 시작한다. Kit를 켜기만 해서는 접속하지 않는다.
 - 체크한 태그만 다시 쓰려면 **수신 태그 → 목록 관리 → JSON 저장**을 사용한다. 불러올 때는 같은 서버에서 **JSON 불러오기 → 목록에 추가**를 누른다. **현재 목록 내보내기 (Excel)**은 검색 조건에 맞는 모든 페이지를 내보낸다.
@@ -38,7 +38,7 @@
 
 ## 그래픽 확장에서 값을 가져오는 방법을 물으면
 
-먼저 [그래픽 확장 연동 예제](exts/hd.opcua.bridge/docs/graphics.md)를 읽는다. 기존 Kit 앱과 같은 프로세스에서 `hd.opcua.bridge`를 의존성에 추가하고 `import hd_opcua_bridge as bridge`를 사용한다.
+먼저 [그래픽 확장 연동 예제](exts/opcua.bridge/docs/graphics.md)를 읽는다. 기존 Kit 앱과 같은 프로세스에서 `opcua.bridge`를 의존성에 추가하고 `import opcua_bridge as bridge`를 사용한다.
 
 - **연결** 요청은 `bridge.show_settings()`로 처리한다. Kit 시작 시 확장이 로드돼도 서버에 접속하지 않는다. 사용자가 시작 화면에서 직접 연결하거나 기존 설정을 선택해야 한다. 해제 후 다시 연결할 때도 같은 함수를 호출한다. **최근 설정 → 연결**을 누르면 태그를 대조하고 모두 일치할 때 수신과 매핑이 이어진다. 저장하지 않은 작업은 **이어서 편집**으로 연다.
 - **자동 반영**이 기본이다. 그래픽 확장 시작 시 예제의 `follow_bridge(on_update, get_origin)` 작업을 한 번 등록하고 종료할 때 취소한다. 매핑 완료 버튼이나 별도 그래픽 연동 동작을 기다리지 않는다. 수신 중 태그 하나를 매핑하면 다음 조회에 그 값부터 반영한다. 프로젝트 복원, 매핑 변경과 해제, 재연결도 같은 작업에서 처리한다.
@@ -54,7 +54,7 @@
 한 번의 조회 결과에서 `("HYCONIS", "Stream 1", "Pressure")`와 `("HYSYS", "Stream 1", "Pressure")`는 별도 항목이다. 태그가 500개여도 매번 전체를 한 번 읽고 출처·대상·항목으로 찾는다. 행 순서는 사용하지 않는다. 간단한 예는 다음과 같다.
 
 ```python
-from hd_opcua_bridge import get_latest_measurements
+from opcua_bridge import get_latest_measurements
 
 rows = get_latest_measurements()
 index = {(m.origin, m.target, m.quantity): m for m in rows if m.target and m.quantity}
@@ -69,4 +69,4 @@ else:
     print(pressure.value, pressure.unit)
 ```
 
-그래픽 확장에 실제로 연결할 때는 [자동 갱신과 중단 처리](exts/hd.opcua.bridge/docs/graphics.md#매핑-후-자동-반영)를 따른다. 배관 색과 입자 속도, 표시 위치는 그래픽팀에서 정한다.
+그래픽 확장에 실제로 연결할 때는 [자동 갱신과 중단 처리](exts/opcua.bridge/docs/graphics.md#매핑-후-자동-반영)를 따른다. 배관 색과 입자 속도, 표시 위치는 그래픽팀에서 정한다.

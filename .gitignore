@@ -25,9 +25,11 @@
 !/opcua-test/receiver.spec
 !/opcua-test/run-receiver.sh
 !/opcua-test/receiver-guide.md
+!/opcua-test/usda-format.md
 !/opcua-test/guide-images/
 
 !/exts/
+!/shared/
 !/kit-tools/
 !/translator/
 /translator/*

@@ -13,10 +13,10 @@ async def wait_for(fn, seconds=25):
 
 
 async def verify(args, out):
-    import hd_opcua_bridge as api
-    from hd_opcua_bridge.controller import Bridge, by_key, search_rows
-    from hd_opcua_bridge.core import workbook, project, source_rules as mapping
-    from hd_opcua_bridge.core.tag_catalog import ROOT_NODE
+    import opcua_bridge as api
+    from opcua_bridge.controller import Bridge, by_key, search_rows
+    from opcua_bridge.core import workbook, project, source_rules as mapping
+    from opcua_bridge.core.tag_catalog import ROOT_NODE
     import openpyxl
     loop = asyncio.get_running_loop()
     state = Bridge(loop)
@@ -124,13 +124,13 @@ async def verify(args, out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("project", type=Path)
-    parser.add_argument("--extension", type=Path, default=Path(__file__).resolve().parents[1] / "exts/hd.opcua.bridge")
+    parser.add_argument("--extension", type=Path, default=Path(__file__).resolve().parents[1] / "exts/opcua.bridge")
     parser.add_argument("--group", default="D07")
     parser.add_argument("--interrupt-client", action="store_true")
     args = parser.parse_args()
     sys.path.insert(0, str(args.extension.resolve()))
     with TemporaryDirectory() as tmp:
-        from hd_opcua_bridge.runtime import prepare
+        from opcua_bridge.runtime import prepare
         # Windows locks imported .pyd files until this interpreter exits.
         prepare(Path(__file__).resolve().parents[1] / "dist/kit-bridge-cache")
         asyncio.run(verify(args, Path(tmp)))

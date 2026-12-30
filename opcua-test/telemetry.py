@@ -20,7 +20,7 @@ from openpyxl import Workbook
 ROOT = Path(__file__).resolve().parent
 # Source checkouts and PyInstaller use the same client and file contract as Kit.
 if not getattr(sys, "frozen", False):
-    sys.path.insert(1, str(ROOT.parent / "exts" / "hd.opcua.receiver" / "hd_opcua_receiver"))
+    sys.path.insert(1, str(ROOT.parent / "shared" / "opcua_receiver"))
 
 from receiver import (LEGACY_PREFIX, NAMESPACE, SECURITY_MODES, Receiver as SubscriptionReceiver,
                       address_key, excel_value, interval, parse_address, secure_client, utc_now,

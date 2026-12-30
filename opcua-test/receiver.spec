@@ -25,7 +25,7 @@ if sys.platform == "win32":
     bindings.append("win32com.client")
 else:
     usd_libs = [(str(p), "usd_core.libs") for p in (pxr.parent / "usd_core.libs").glob("*.so*")]
-shared = root.parent / "exts" / "hd.opcua.receiver" / "hd_opcua_receiver"
+shared = root.parent / "shared" / "opcua_receiver"
 a = Analysis([str(root / "receiver_gui.py")], datas=assets, binaries=usd_libs,
              pathex=[str(root), str(shared)], hiddenimports=bindings,
              excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick"])

@@ -23,7 +23,7 @@
 
 ## Kit에서 같은 설정 사용하기
 
-Windows에서 **프로젝트 저장**을 누르고 프로젝트 JSON을 Kit가 실행되는 PC에 복사한다. [Kit Bridge](../exts/hd.opcua.bridge/docs/README.md)만 켜고 **기존 설정 불러오기**에서 이 파일을 선택한다. 태그가 모두 일치하면 수신이 시작된다. Kit가 서버에 직접 접속하므로 Windows Bridge를 계속 켜 둘 필요는 없다.
+Windows에서 **프로젝트 저장**을 누르고 프로젝트 JSON을 Kit가 실행되는 PC에 복사한다. [Kit Bridge](../exts/opcua.bridge/docs/README.md)만 켜고 **기존 설정 불러오기**에서 이 파일을 선택한다. 태그가 모두 일치하면 수신이 시작된다. Kit가 서버에 직접 접속하므로 Windows Bridge를 계속 켜 둘 필요는 없다.
 
 ## 실측값과 해석값을 함께 받을 때
 
@@ -43,7 +43,7 @@ Windows에서 **프로젝트 저장**을 누르고 프로젝트 JSON을 Kit가 �
 
 원본이 `fract.`이고 출력 단위가 `%`이면 값에 100을 곱한다. `bar_g`와 `barG`, `kg/h`와 `kg/hr`, `C`와 `degC`는 표기만 바뀐다.
 
-Windows Bridge 0.6.0과 [Kit Bridge 0.6.5](../exts/hd.opcua.bridge/docs/README.md)은 프로젝트 JSON, 매핑 JSON, 매핑 Excel을 공유한다. 이전 양식에 출처가 없으면 미지정으로 남는다. 독립 Translator는 출처와 복수 대상이 포함된 Bridge 전용 양식을 지원하지 않는다.
+Windows Bridge 0.6.0과 [Kit Bridge 0.7.0](../exts/opcua.bridge/docs/README.md)은 프로젝트 JSON, 매핑 JSON, 매핑 Excel을 공유한다. 이전 양식에 출처가 없으면 미지정으로 남는다. 독립 Translator는 출처와 복수 대상이 포함된 Bridge 전용 양식을 지원하지 않는다.
 
 ## 작업을 저장하고 다시 연결하기
 

@@ -13,15 +13,15 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
 from openpyxl.utils import get_column_letter
 
-if __package__ == "hd_opcua_bridge.core":
+if __package__ == "opcua_bridge.core":
     from .display_format import korea_time, natural_key
     from .mapping import make_exclusion, make_rule, signature, validate
 else:
     if not getattr(sys, "frozen", False):
-        sys.path.append(str(Path(__file__).resolve().parents[1] / "exts/hd.opcua.receiver/hd_opcua_receiver"))
+        sys.path.append(str(Path(__file__).resolve().parents[1] / "shared/opcua_receiver"))
 
     from display_format import korea_time, natural_key
-    from hd_usda_translator.mapping import make_exclusion, make_rule, signature, validate
+    from usda_translator.mapping import make_exclusion, make_rule, signature, validate
 
 OLD_HEADERS = ("서버 경로", "원본 태그", "수신 단위", "대상", "측정 항목", "출력 단위", "설명",
            "자료형", "NodeId", "Namespace URI", "Endpoint", "원본 확인", "행 확인")

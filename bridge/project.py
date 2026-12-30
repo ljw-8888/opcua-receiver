@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-if __package__ == "hd_opcua_bridge.core":
+if __package__ == "opcua_bridge.core":
     from .source_rules import save_rules, read_rules
     from .tag_files import selection_data, load_selection
     from .receiver import address_key, validate_endpoint, SECURITY_MODES

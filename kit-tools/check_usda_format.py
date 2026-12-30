@@ -1,15 +1,15 @@
-"""Check the telemetry file contract using the OpenUSD libraries shipped with Kit."""
+"""Check the telemetry file contract with the desktop receiver and usd-core."""
 import base64
 import tempfile
-import traceback
+import sys
 from pathlib import Path
 
-import omni.kit.app
 from asyncua.common.utils import Buffer
 from asyncua.ua.ua_binary import variant_from_binary
 from pxr import Sdf, Usd
 
-from hd_opcua_receiver.latest_usda import UsdaOutput
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared/opcua_receiver"))
+from latest_usda import UsdaOutput
 
 
 def check(directory):
@@ -68,13 +68,7 @@ def check(directory):
     check_protected(asset)
 
 
-code = 1
-try:
+if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(tmp))
-    print("USDA FORMAT PASS", flush=True)
-    code = 0
-except Exception:
-    traceback.print_exc()
-finally:
-    omni.kit.app.get_app().post_uncancellable_quit(code)
+    print("USDA FORMAT PASS")

@@ -17,12 +17,12 @@ from PySide6.QtWidgets import (
 
 ROOT = Path(__file__).resolve().parent
 if not getattr(sys, "frozen", False):
-    sys.path.insert(0, str(ROOT.parent / "exts" / "hd.usda.translator"))
+    sys.path.insert(0, str(ROOT.parent / "shared"))
     sys.path.append(str(ROOT.parent / "opcua-test"))
 
-from hd_usda_translator.mapping import make_exclusion, make_rule, read_rules, save_rules, signature, validate
-from hd_usda_translator.measurements import current_reading, translate
-from hd_usda_translator.telemetry import SnapshotFile, publication_status
+from usda_translator.mapping import make_exclusion, make_rule, read_rules, save_rules, signature, validate
+from usda_translator.measurements import current_reading, translate
+from usda_translator.telemetry import SnapshotFile, publication_status
 from workbook import TemplateErrors, export_results, inspect_template, template
 from table_layout import TableLayout, PrecisionBox, TagItem
 from display_format import korea_time, natural_key, search_words

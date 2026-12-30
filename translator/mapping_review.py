@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from display_format import search_words
-from hd_usda_translator.mapping import validate
+from usda_translator.mapping import validate
 
 CHECKED = Qt.CheckState.Checked
 UNCHECKED = Qt.CheckState.Unchecked

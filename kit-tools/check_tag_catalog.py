@@ -5,7 +5,6 @@ import os
 import socket
 import sys
 import tempfile
-from types import ModuleType
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -24,14 +23,8 @@ from tag_files import check_selection, load_selection, manual_unit, save_selecti
 from latest_excel import save_latest
 from latest_usda import UsdaOutput
 
-# Load the real Kit session without importing omni.ui outside a running Kit app.
-EXTS = Path(__file__).resolve().parents[1] / "exts"
-pkg = ModuleType("receiver_test_package")
-pkg.__path__ = [str(EXTS / "hd.opcua.receiver" / "hd_opcua_receiver")]
-sys.modules[pkg.__name__] = pkg
-from receiver_test_package.session import Session
-sys.path.insert(0, str(EXTS / "hd.usda.translator"))
-from hd_usda_translator.telemetry import SnapshotFile, read_snapshot
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+from usda_translator.telemetry import SnapshotFile, read_snapshot
 
 URI = "urn:catalog:fixture"
 
@@ -57,30 +50,6 @@ async def fixture(endpoint, count):
     loop = await alt.add_folder(ns, "Nested")
     await loop.add_reference(area, ua.ObjectIds.Organizes)
     return server
-
-
-async def kit_session(directory, endpoint, records, expected):
-    session = Session(directory / "kit.json")
-    try:
-        session.connect(endpoint, {})
-        await until(lambda: session.receiver.state == "Connected")
-        session.update_client()
-        await session._scan
-        assert not session.scan_error, session.scan_error
-        assert expected <= session.catalog
-        valid, overrides, missing, changed = await check_selection(session.receiver, records)
-        assert valid == set(records) and not (missing or changed)
-        session.choose(valid, True)
-        session.overrides.update(overrides)
-        path = directory / "kit.usda"
-        await session.start(filename=str(path), seconds=.3)
-        await until(lambda: path.exists() and all(s.state == "Current" for s in read_snapshot(path).tags.values()))
-        assert len(read_snapshot(path).tags) == len(records)
-        assert all(row["browse_paths"] != "[]" for row in session.snapshot())
-        await session.pause()
-        assert not session.receiver.selected
-    finally:
-        await session.disconnect()
 
 
 def check_final_write(directory, endpoint, rows):
@@ -294,7 +263,6 @@ async def exercise(directory, count):
                 header, first_row = next(entries), next(entries)
                 assert "공정 A" in dict(zip(header, first_row))["서버 경로"]
             await panel.pause_receiving()
-            await kit_session(directory, endpoint, load_selection(sel, endpoint), panel.chosen)
             check_final_write(directory, endpoint, rows[:1])
             panel.start()
             await until(lambda: panel.receiver.samples.get(shared, {}).get("value") == 1000)

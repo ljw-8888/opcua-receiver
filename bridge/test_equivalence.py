@@ -5,9 +5,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from bridge_engine import memory_snapshot
-from hd_usda_translator.mapping import make_rule, make_exclusion
-from hd_usda_translator.telemetry import publication_status, read_snapshot
-from hd_usda_translator.measurements import translate
+from usda_translator.mapping import make_rule, make_exclusion
+from usda_translator.telemetry import publication_status, read_snapshot
+from usda_translator.measurements import translate
 from latest_usda import UsdaOutput
 
 URL = "opc.tcp://example.invalid:4840"

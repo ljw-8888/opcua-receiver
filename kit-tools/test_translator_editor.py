@@ -17,9 +17,9 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 import gui
-from hd_usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
-from hd_usda_translator.telemetry import read_snapshot, publication_status
-from hd_usda_translator.measurements import _publish, get_latest_measurements, translate
+from usda_translator.mapping import load_rules, make_rule, make_exclusion, read_rules, save_rules
+from usda_translator.telemetry import read_snapshot, publication_status
+from usda_translator.measurements import _publish, get_latest_measurements, translate
 from workbook import (HEADERS, OLD_HEADERS, V1_HEADERS, V2_HEADERS, TemplateErrors, export_results,
                       inspect_template, original, read_template, row_digest, template)
 
@@ -470,7 +470,7 @@ class EditorTests(unittest.TestCase):
     def test_exact_stream_number_and_unrelated_json(self):
         w = gui.Translator()
         self.addCleanup(w.pool.shutdown)
-        examples = ROOT / "exts/hd.usda.translator/docs/examples"
+        examples = ROOT / "kit-tools/fixtures"
         w.load(examples / "telemetry.usda")
         with patch.object(w, "ask", return_value=True):
             w.load_json(examples / "telemetry-mapping.json")

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 ROOT = Path(__file__).resolve().parent
 if not getattr(sys, "frozen", False):
     # Keep the desktop latest_excel ahead of the Kit package's relative imports.
-    sys.path[:0] = [str(ROOT), str(ROOT.parent / "exts" / "hd.opcua.receiver" / "hd_opcua_receiver")]
+    sys.path[:0] = [str(ROOT), str(ROOT.parent / "shared" / "opcua_receiver")]
 
 from connection_diagnostics import ConnectionLog, error_code
 from display_format import KST, korea_time, natural_key

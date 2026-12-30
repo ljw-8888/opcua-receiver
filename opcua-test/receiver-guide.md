@@ -1,6 +1,6 @@
 # Windows·Ubuntu 수신기 GUI 가이드
 
-서버 연결부터 매핑까지 시험할 때는 [Windows Bridge](../bridge/README.md)를 사용한다. Omniverse에는 [Kit Bridge](../exts/hd.opcua.bridge/docs/README.md)만 설치한다.
+서버 연결부터 매핑까지 시험할 때는 [Windows Bridge](../bridge/README.md)를 사용한다. Omniverse에는 [Kit Bridge](../exts/opcua.bridge/docs/README.md)만 설치한다.
 
 <a id="데스크톱-수신기-실행"></a>
 
@@ -139,7 +139,7 @@ USDA 내부의 시각은 UTC로 유지하고, 수신기와 Translator 화면에�
 
 수신할 태그 목록은 `receiver-tags.json`, 조회한 원본 목록은 `server-tags.xlsx`로 저장할 수 있다. 수신기에서 태그를 다시 고르거나 원본을 대조할 때 쓴다.
 
-[Windows Translator](../translator/README.md)에서 USDA를 연 뒤 **JSON 불러오기**로 매핑을 적용한다. Telemetry 서버에는 [Telemetry 매핑](../translator/test-server/test-server-mapping.json)을 사용한다. [USDA 데이터 형식](../exts/hd.opcua.receiver/docs/README.md#usda-데이터-형식)
+[Windows Translator](../translator/README.md)에서 USDA를 연 뒤 **JSON 불러오기**로 매핑을 적용한다. Telemetry 서버에는 [Telemetry 매핑](../translator/test-server/test-server-mapping.json)을 사용한다. [USDA 데이터 형식](usda-format.md)
 
 태그를 바꿀 때는 **수신 중지**를 누른 뒤 목록을 고친다. 표에는 마지막 값이 남고 서버 연결은 유지된다. 작업을 마치고 접속을 끊으려면 **연결 해제**를 누른다.
 

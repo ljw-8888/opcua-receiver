@@ -9,7 +9,7 @@ from live_session import LiveReceiver, complete_branch
 from clock_sync import publish_time
 from asyncua import ua
 from receiver import address_key
-from hd_usda_translator.mapping import make_rule
+from usda_translator.mapping import make_rule
 
 
 def source(i):

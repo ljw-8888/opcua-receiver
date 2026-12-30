@@ -5,7 +5,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, copy_metadata, get_package_paths
 
 root = Path(SPECPATH)
-extension = root.parent / "exts" / "hd.usda.translator"
+extension = root.parent / "shared"
 icon = str(root / "translator.ico")
 if sys.platform == "win32":
     system = Path(os.environ["SystemRoot"])
@@ -25,7 +25,7 @@ if sys.platform == "win32":
 else:
     libs = [(str(p), "usd_core.libs") for p in (pxr.parent / "usd_core.libs").glob("*.so*")]
 a = Analysis([str(root / "gui.py")], datas=assets, binaries=libs, pathex=[str(root), str(extension), str(root.parent / "opcua-test"),
-                      str(extension.parent / "hd.opcua.receiver" / "hd_opcua_receiver")],
+                      str(extension / "opcua_receiver")],
              hiddenimports=bindings, excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick"])
 exe = EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [], name="USDA-Translator",
           icon=icon if sys.platform == "win32" else None, console=False, upx=False)

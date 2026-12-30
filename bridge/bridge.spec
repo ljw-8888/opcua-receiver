@@ -4,7 +4,7 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
 root = Path(SPECPATH).parent / "opcua-test"
-ext = root.parent / "exts" / "hd.usda.translator"
+ext = root.parent / "shared"
 bridge = root.parent / "bridge"
 if sys.platform == "win32":
     # Other desktop tools can put incompatible OpenSSL and ICU DLLs on PATH.
@@ -18,7 +18,7 @@ icon = str(root / "icons" / "opcua-receiver.ico")
 assets.append((icon, "icons"))
 assets.append((str(ext / "data" / "tags.json"), "data"))
 assets += collect_data_files("asyncua") + copy_metadata("asyncua")
-shared = root.parent / "exts" / "hd.opcua.receiver" / "hd_opcua_receiver"
+shared = root.parent / "shared" / "opcua_receiver"
 a = Analysis([str(bridge / "main.py")], datas=assets,
              pathex=[str(root), str(shared), str(ext), str(root.parent / "translator"), str(bridge)],
              # Standalone receiver output and Translator file input are not part of Bridge.

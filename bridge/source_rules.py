@@ -5,12 +5,12 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-if __package__ == "hd_opcua_bridge.core":
+if __package__ == "opcua_bridge.core":
     from . import mapping as base
     from .measurements import Measurement, _readings, current_reading
 else:
-    from hd_usda_translator import mapping as base
-    from hd_usda_translator.measurements import Measurement, _readings, current_reading
+    from usda_translator import mapping as base
+    from usda_translator.measurements import Measurement, _readings, current_reading
 
 FORMAT = "opcua.data-bridge-map/1"
 ORIGINS = ("HYCONIS", "HYSYS")

@@ -5,9 +5,9 @@ OPC UA 서버에서 태그를 받아 `Stream 1 / Pressure`처럼 설비와 측�
 | 사용 환경 | 프로그램 | 사용 방법 |
 |---|---|---|
 | Windows에서 서버 연결, 태그 수신, 매핑과 변환 결과 확인 | [Windows Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.0/OPCUA-Data-Bridge.exe) | [Windows 사용 가이드](bridge/README.md) |
-| Omniverse에서 실시간 측정값을 받아 설비 화면에 표시 | [Kit Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.5/hd.opcua.bridge-0.6.5.zip) | [Kit 설치와 연결](exts/hd.opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/hd.opcua.bridge/docs/graphics.md) |
+| Omniverse에서 실시간 측정값을 받아 설비 화면에 표시 | [Kit Bridge 다운로드](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.7.0/opcua.bridge-0.7.0.zip) | [Kit 설치와 연결](exts/opcua.bridge/docs/README.md) · [그래픽 확장 연동](exts/opcua.bridge/docs/graphics.md) |
 
-**Omniverse Kit에는 OPC UA Data Bridge(`hd.opcua.bridge`)만 설치한다.** 이전 확장인 OPC UA Receiver와 Live USDA Translator는 사용하지 않는다. Windows 프로그램을 함께 실행하거나 데이터를 USDA 파일로 저장할 필요도 없다.
+**Omniverse Kit에는 OPC UA Data Bridge(`opcua.bridge`)만 설치한다.** 이전 확장인 OPC UA Receiver와 Live USDA Translator는 사용하지 않는다. Windows 프로그램을 함께 실행하거나 데이터를 USDA 파일로 저장할 필요도 없다.
 
 Windows 수신기와 변환기(USDA Translator)는 서버 연결과 태그 매핑을 각각 시험하기 위해 만들었다. 두 기능을 Windows Bridge에 통합해 검증한 뒤 Kit Bridge로 옮겼다.
 
@@ -53,24 +53,32 @@ Bridge는 수신한 값을 메모리에서 변환한다. 프로젝트 JSON에는
 
 ### Kit Bridge 설치와 연결
 
-[Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.6.5/hd.opcua.bridge-0.6.5.zip)을 풀고 **Window → Extensions → 설정 → Extension Search Paths**에 압축을 푼 폴더 안의 `exts`를 추가한다. 목록에서 `hd.opcua.bridge`를 검색해 **OPC UA Data Bridge**를 켜고 **Window → OPC UA Data Bridge**를 연다.
+[Kit Bridge ZIP](https://github.com/ljw-8888/opcua-receiver/releases/download/v0.7.0/opcua.bridge-0.7.0.zip)을 풀고 **Window → Extensions → 설정 → Extension Search Paths**에 압축을 푼 폴더 안의 `exts`를 추가한다. 목록에서 `opcua.bridge`를 검색해 **OPC UA Data Bridge**를 켜고 **Window → OPC UA Data Bridge**를 연다.
 
 - **직접 연결 설정**을 선택하면 Kit에서도 태그를 조회하고 수신할 수 있다. **태그 매핑 → 매핑 Excel 만들기**로 위와 같은 양식을 저장한다. 작성한 파일은 **작성한 Excel 불러오기**에서 열어 적용한다. **변환 결과**를 확인하고 **연결 설정 저장**을 누른다.
-- **기존 설정 불러오기**에서 Windows Bridge 또는 Kit의 프로젝트 JSON을 선택한다. 인증이 필요하면 정보를 입력한다. 태그가 모두 일치하면 수신이 시작되고, 매핑된 태그가 있으면 **변환 결과**가 열린다. [Kit Bridge 사용 방법](exts/hd.opcua.bridge/docs/README.md)
+- **기존 설정 불러오기**에서 Windows Bridge 또는 Kit의 프로젝트 JSON을 선택한다. 인증이 필요하면 정보를 입력한다. 태그가 모두 일치하면 수신이 시작되고, 매핑된 태그가 있으면 **변환 결과**가 열린다. [Kit Bridge 사용 방법](exts/opcua.bridge/docs/README.md)
 
 ### 그래픽 확장에서 측정값 읽기
 
+그래픽 확장의 `extension.toml`에서 `[dependencies]`에 `"opcua.bridge" = {}`를 추가한다. Python에서는 다음과 같이 불러온다.
+
+```python
+import opcua_bridge
+
+rows = opcua_bridge.get_latest_measurements()
+```
+
 그래픽 확장에서 갱신 작업을 한 번 등록해 두면 압력 하나만 매핑해도 다음 조회부터 그 값이 들어온다. 온도를 추가하면 같은 함수가 두 값을 모두 돌려준다.
 
-Kit를 시작하면 Bridge는 연결을 기다린다. 사용자가 **OPC UA 연결**을 누르면 `hd_opcua_bridge.show_settings()`로 시작 화면을 연다. 해제할 때는 `request_disconnect()`를 호출한다. 다시 연결할 때는 **최근 설정 → 연결**로 수신 목록과 매핑을 복원할 수 있다. 같은 배관의 실측값과 해석값을 함께 받을 때는 **태그 매핑**에서 데이터 출처를 지정한다.
+Kit를 시작하면 Bridge는 연결을 기다린다. 사용자가 **OPC UA 연결**을 누르면 `opcua_bridge.show_settings()`로 시작 화면을 연다. 해제할 때는 `opcua_bridge.request_disconnect()`를 호출한다. 다시 연결할 때는 **최근 설정 → 연결**로 수신 목록과 매핑을 복원할 수 있다. 같은 배관의 실측값과 해석값을 함께 받을 때는 **태그 매핑**에서 데이터 출처를 지정한다.
 
 | 읽을 값 | 같은 Kit 앱에서 호출할 함수 |
 |---|---|
-| HYCONIS 실측 | `hd_opcua_bridge.get_latest_measurements("HYCONIS")` |
-| HYSYS 해석 | `hd_opcua_bridge.get_latest_measurements("HYSYS")` |
-| 전체 측정값 | `hd_opcua_bridge.get_latest_measurements()` |
+| HYCONIS 실측 | `opcua_bridge.get_latest_measurements("HYCONIS")` |
+| HYSYS 해석 | `opcua_bridge.get_latest_measurements("HYSYS")` |
+| 전체 측정값 | `opcua_bridge.get_latest_measurements()` |
 
-출처를 골랐다면 `("Stream 1", "Pressure")`처럼 대상과 항목으로 찾는다. 전체 목록에서는 `(m.origin, m.target, m.quantity)`로 구분한다. [연결·해제와 측정값 자동 반영 예제](exts/hd.opcua.bridge/docs/graphics.md)
+출처를 골랐다면 `("Stream 1", "Pressure")`처럼 대상과 항목으로 찾는다. 전체 목록에서는 `(m.origin, m.target, m.quantity)`로 구분한다. [연결·해제와 측정값 자동 반영 예제](exts/opcua.bridge/docs/graphics.md)
 
 Kit에서 수신을 시작한 뒤 Script Editor에서 [측정값 확인 스크립트](kit-tools/check_running_bridge.py)를 실행하면 5초간 측정값 수와 상태별 개수가 표시된다. Bridge 창을 숨긴 상태에서도 확인할 수 있다.
 
@@ -100,7 +108,7 @@ Kit에서 수신을 시작한 뒤 Script Editor에서 [측정값 확인 스크�
 <details>
 <summary>파일 저장용 수신기 빌드 방법 (Windows·Ubuntu)</summary>
 
-저장소 전체를 복제한 뒤 `opcua-test` 폴더에서 실행한다. 공통 수신 코드와 USDA 저장 코드는 `exts` 폴더에 있다.
+저장소 전체를 복제한 뒤 `opcua-test` 폴더에서 실행한다. 수신기와 Bridge가 함께 쓰는 코드는 `shared` 폴더에 있다.
 
 #### Windows · PowerShell
 
@@ -140,6 +148,6 @@ GitHub Actions의 **Desktop receiver build**에서도 Windows·Ubuntu 배포본�
 
 ## 라이선스
 
-통신 라이브러리의 소스와 라이선스는 [Windows Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.0)와 [Kit Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.5)에서 받을 수 있다. [Windows Bridge 사용 고지](licenses/bridge-asyncua-NOTICE.txt)
+통신 라이브러리의 소스와 라이선스는 [Windows Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.6.0)와 [Kit Bridge 배포 페이지](https://github.com/ljw-8888/opcua-receiver/releases/tag/v0.7.0)에서 받을 수 있다. [Windows Bridge 사용 고지](licenses/bridge-asyncua-NOTICE.txt)
 
-수신기에 포함한 `asyncua 2.1.0`의 라이선스는 LGPL v3 이상이다. [사용 고지](licenses/asyncua-NOTICE.txt) · [LGPL v3](licenses/LGPL-3.0.txt) · [GPL v3](licenses/GPL-3.0.txt) · [글꼴 라이선스](exts/hd.opcua.receiver/data/FONT-LICENSE.txt)
+수신기에 포함한 `asyncua 2.1.0`의 라이선스는 LGPL v3 이상이다. [사용 고지](licenses/asyncua-NOTICE.txt) · [LGPL v3](licenses/LGPL-3.0.txt) · [GPL v3](licenses/GPL-3.0.txt) · [글꼴 라이선스](opcua-test/fonts/LICENSE.txt)

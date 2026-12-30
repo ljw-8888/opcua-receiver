@@ -6,7 +6,7 @@ project, data or UI settings are modified. The output contains only counts.
 import asyncio
 from collections import Counter
 
-from hd_opcua_bridge import get_latest_measurements
+from opcua_bridge import get_latest_measurements
 
 
 async def check_running_bridge():

@@ -3,26 +3,22 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 from pxr import Vt
 
-EXT = Path(__file__).resolve().parents[1] / "exts" / "hd.usda.translator"
-sys.path.insert(0, str(EXT))
-from hd_usda_translator import get_latest_measurements
-from hd_usda_translator.badges import BadgeField, group_measurements
-from hd_usda_translator.measurements import _publish
-from hd_usda_translator.mapping import make_rule, load_rules
-from hd_usda_translator.overlay import ScreenBadge
-from hd_usda_translator.telemetry import read_snapshot
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "shared"))
+from usda_translator.measurements import _publish, get_latest_measurements
+from usda_translator.mapping import make_rule, load_rules
+from usda_translator.telemetry import read_snapshot
 
 
 class MeasurementApiTests(unittest.TestCase):
     def setUp(self):
         _publish(None)
         self.addCleanup(_publish, None)
-        self.snapshot = read_snapshot(EXT / "docs/examples/telemetry.usda")
-        self.rules = load_rules(EXT / "docs/examples/telemetry-mapping.json", self.snapshot.source)
+        self.snapshot = read_snapshot(ROOT / "kit-tools/fixtures/telemetry.usda")
+        self.rules = load_rules(ROOT / "kit-tools/fixtures/telemetry-mapping.json", self.snapshot.source)
 
     def test_stopped_file_retains_all_rows_and_clear_drops_them(self):
         self.assertEqual(get_latest_measurements(), ())
@@ -69,52 +65,22 @@ class MeasurementApiTests(unittest.TestCase):
             row, = get_latest_measurements()
             self.assertEqual((row.status, row.value), ("Unmapped", None))
 
-    def test_overlay_matches_translated_fields_across_reordering_and_source_address_changes(self):
-        badge = ScreenBadge.__new__(ScreenBadge)
-        badge.status = SimpleNamespace(text="")
-        badge.lines = [SimpleNamespace(text="") for _ in range(3)]
-        selected = {0: BadgeField("Stream 1", "Temperature"), 1: BadgeField("Stream 10", "Pressure"),
-                    2: BadgeField("Stream 1", "Pressure")}
-        tags = {(endpoint, "urn:new", node): replace(sample, state="Current")
-                for (endpoint, _, node), sample in reversed(self.snapshot.tags.items())}
-        rules = {(e, "urn:new", n): rule for (e, _, n), rule in self.rules.items()}
-        _publish(replace(self.snapshot, tags=tags), "Live", rules)
-        badge.refresh(selected, group_measurements(get_latest_measurements()), "Live", "")
-        self.assertEqual([line.text for line in badge.lines], [
-            "Stream 1 Temperature: 0.57 degC", "Stream 10 Pressure: 5.25 barG", "Stream 1 Pressure: 4.575 barG"])
-        _publish(self.snapshot, "Stopped", self.rules)
-        badge.refresh(selected, group_measurements(get_latest_measurements()), "Stopped", "")
-        self.assertEqual(badge.lines[0].text, "Stream 1 Temperature: Stopped")
+    def test_reordered_values_are_identified_by_target_and_quantity(self):
+        tags = {k: replace(v, state="Current") for k, v in reversed(self.snapshot.tags.items())}
+        _publish(replace(self.snapshot, tags=tags), "Live", self.rules)
+        by_field = {(m.target, m.quantity): m.value for m in get_latest_measurements()}
+        self.assertEqual(by_field[("Stream 1", "Pressure")], 4.575)
+        self.assertEqual(by_field[("Stream 10", "Pressure")], 5.25)
 
-    def test_overlay_reports_duplicates_and_respects_an_explicit_source(self):
+    def test_duplicate_targets_do_not_publish_a_random_value(self):
         sample = next(iter(self.snapshot.tags.values()))
-        node = "s=Stream/1/Pressure"
         tags = {
-            (self.snapshot.source, uri, node): replace(sample, value=n, state="Current")
-            for uri, n in [("urn:plant", 0), ("urn:sim", 7), ("urn:other", 4)]
+            (self.snapshot.source, uri, "s=Stream/1/Pressure"): replace(sample, value=n, state="Current")
+            for uri, n in [("urn:plant", 0), ("urn:sim", 7)]
         }
         rules = {k: make_rule(v, "Stream 1", "Pressure") for k, v in tags.items()}
         _publish(replace(self.snapshot, tags=tags), "Live", rules)
-        self.assertEqual([(m.status, m.value) for m in get_latest_measurements()], [("Duplicate", None)] * 3)
-        badge = ScreenBadge.__new__(ScreenBadge)
-        badge.lines = [SimpleNamespace(text=""), SimpleNamespace(text="")]
-        badge.status = SimpleNamespace(text="")
-        selected = {0: BadgeField("Stream 1", "Pressure"), 1: BadgeField("Stream 1", "Pressure", ("urn:plant", node))}
-        fields = group_measurements(get_latest_measurements())
-        badge.refresh(selected, fields, "Live", "")
-        self.assertEqual(badge.lines[0].text, "Stream 1 Pressure: 태그 중복")
-        selected[0] = BadgeField("Stream 1", "Pressure", ("urn:sim", node))
-        badge.refresh(selected, fields, "Live", "")
-        self.assertEqual(badge.lines[0].text, "Stream 1 Pressure: 7 barG [urn:sim]")
-        self.assertEqual(badge.lines[1].text, "Stream 1 Pressure: 0 barG [urn:plant]")
-        self.assertEqual(len(get_latest_measurements()), 3)
-        _publish(self.snapshot, "Stopped", self.rules)
-        badge.refresh(selected, group_measurements(get_latest_measurements()), "Stopped", "")
-        self.assertIn("No tag", badge.lines[0].text)
-        _publish(None)
-        badge.refresh(selected, group_measurements(get_latest_measurements()), None, "File unavailable")
-        self.assertEqual(badge.status.text, "File unavailable")
-        self.assertIn("—", badge.lines[1].text)
+        self.assertEqual([(m.status, m.value) for m in get_latest_measurements()], [("Duplicate", None)] * 2)
 
 
 if __name__ == "__main__":

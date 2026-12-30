@@ -7,7 +7,7 @@ import logging
 import time
 from threading import Thread
 
-if __package__ == "hd_opcua_bridge.core":
+if __package__ == "opcua_bridge.core":
     from .bridge_engine import capture, memory_snapshot
     from .clock_sync import ServerClock, Timing, publish_time
     from .subscription_info import SubscriptionCapture

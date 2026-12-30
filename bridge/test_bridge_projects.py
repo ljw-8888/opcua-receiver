@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import main as b
-from hd_usda_translator.mapping import Rule
+from usda_translator.mapping import Rule
 from output_review import output_changes
 from project import capture_project, load_project, write_project
 
